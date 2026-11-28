@@ -54,9 +54,10 @@ async function audit(admin: any, email: string, action: string, detail: any = nu
 const TABLES: Record<string, { table: string; fields: string[] }> = {
   liability: { table: 'cf_liabilities', fields: ['kind', 'name', 'account_code', 'balance', 'original_balance', 'apr', 'min_payment', 'min_frequency', 'due_date', 'priority', 'critical', 'negotiated_amount', 'contact', 'notes', 'status'] },
   expense: { table: 'cf_expenses', fields: ['name', 'category', 'amount', 'frequency', 'day_of_month', 'active', 'notes'] },
+  scheduled: { table: 'cf_scheduled', fields: ['name', 'liability_id', 'amount', 'day_of_month', 'active', 'notes'] },
   income: { table: 'cf_income', fields: ['name', 'category', 'amount', 'frequency', 'expected_date', 'probability', 'active', 'notes'] },
 }
-const SETTINGS = ['cash_on_hand', 'cash_as_of', 'min_reserve', 'weekly_budget', 'quarterly_goal', 'strategy', 'collect_rate', 'collect_lag_days', 'plan_start']
+const SETTINGS = ['cash_on_hand', 'cash_as_of', 'min_reserve', 'weekly_budget', 'quarterly_goal', 'strategy', 'collect_rate', 'collect_lag_days', 'plan_start', 'working_capital_pct']
 const clean = (fields: string[], row: any) => Object.fromEntries(Object.entries(row || {}).filter(([k]) => fields.includes(k)).map(([k, v]) => [k, v === '' ? null : v]))
 
 // ── ERP data the plan uses (read with the service role, summarized) ───────────
@@ -81,7 +82,7 @@ async function erpInflows(admin: any) {
 }
 
 async function loadAll(admin: any) {
-  const [l, p, e, i, s, ai, au] = await Promise.all([
+  const [l, p, e, i, s, ai, au, pl, sc, sp] = await Promise.all([
     admin.from('cf_liabilities').select('*').order('kind').order('balance', { ascending: false }),
     admin.from('cf_payments').select('*').order('paid_on', { ascending: false }).order('created_at', { ascending: false }).limit(500),
     admin.from('cf_expenses').select('*').order('created_at'),
@@ -89,10 +90,13 @@ async function loadAll(admin: any) {
     admin.from('cf_settings').select('key,value,updated_at,updated_by'),
     admin.from('cf_ai_runs').select('*').order('created_at', { ascending: false }).limit(12),
     admin.from('cf_audit').select('*').order('at', { ascending: false }).limit(150),
+    admin.from('cf_priority_lists').select('*').order('week_of', { ascending: false }).limit(26),
+    admin.from('cf_scheduled').select('*').order('day_of_month'),
+    admin.from('cf_scheduled_payments').select('*').gte('due_date', new Date(Date.now() - 120 * 864e5).toISOString().slice(0, 10)).order('created_at', { ascending: false }),
   ])
   return {
     liabilities: l.data || [], payments: p.data || [], expenses: e.data || [], income: i.data || [],
-    settings: Object.fromEntries(((s.data || []) as any[]).map(r => [r.key, r.value])), ai: ai.data || [], audit: au.data || [],
+    settings: Object.fromEntries(((s.data || []) as any[]).map(r => [r.key, r.value])), ai: ai.data || [], audit: au.data || [], priorityLists: pl.data || [], scheduled: sc.data || [], scheduledPayments: sp.data || [],
     erp: await erpInflows(admin),
   }
 }
@@ -225,6 +229,64 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
     const { error } = await admin.from('cf_settings').upsert(rows)
     if (error) return json({ error: error.message }, 400)
     await audit(admin, email, 'settings', Object.fromEntries(rows.map(r => [r.key, r.value])))
+    return json({ ok: true })
+  }
+  if (a === 'scheduled-pay') {
+    const amt = Math.round(Number(body.amount) * 100) / 100
+    const due = String(body.due_date || '').slice(0, 10)
+    if (!body.scheduled_id || !(amt > 0) || !/^\d{4}-\d{2}-\d{2}$/.test(due)) return json({ error: 'Pick the bill, its due date and the amount paid.' }, 400)
+    const { data: sc } = await admin.from('cf_scheduled').select('*').eq('id', body.scheduled_id).maybeSingle()
+    if (!sc) return json({ error: 'Scheduled bill not found' }, 404)
+    const paidOn = body.paid_on || new Date().toISOString().slice(0, 10)
+    let lpId: string | null = null, balance: number | null = null
+    if (sc.liability_id) { // also lower the linked liability, same as a normal payment
+      const { data: l } = await admin.from('cf_liabilities').select('id,name,balance').eq('id', sc.liability_id).maybeSingle()
+      if (l) {
+        const { data: lp } = await admin.from('cf_payments').insert({ liability_id: l.id, amount: amt, paid_on: paidOn, method: body.method || null, note: `Monthly bill due ${due}${body.note ? ' · ' + body.note : ''}`, entered_by: email }).select().single()
+        lpId = lp?.id || null
+        balance = Math.round((Number(l.balance) - amt) * 100) / 100
+        await admin.from('cf_liabilities').update({ balance, status: balance <= 0.005 ? 'paid' : 'open', updated_at: new Date().toISOString(), updated_by: email }).eq('id', l.id)
+      }
+    }
+    const { data: p, error } = await admin.from('cf_scheduled_payments').insert({ scheduled_id: sc.id, due_date: due, amount: amt, paid_on: paidOn, method: body.method || null, note: body.note || null, liability_payment_id: lpId, entered_by: email }).select().single()
+    if (error) return json({ error: error.message }, 400)
+    await audit(admin, email, 'scheduled_payment', { bill: sc.name, due, amount: amt, liability_balance: balance })
+    return json({ ok: true, payment: p, balance })
+  }
+  if (a === 'scheduled-void') {
+    const { data: p } = await admin.from('cf_scheduled_payments').select('*').eq('id', body.id).is('voided_at', null).maybeSingle()
+    if (!p) return json({ error: 'Payment not found' }, 404)
+    await admin.from('cf_scheduled_payments').update({ voided_at: new Date().toISOString() }).eq('id', p.id)
+    if (p.liability_payment_id) {
+      const { data: lp } = await admin.from('cf_payments').select('*').eq('id', p.liability_payment_id).is('voided_at', null).maybeSingle()
+      if (lp) {
+        const { data: l } = await admin.from('cf_liabilities').select('id,balance').eq('id', lp.liability_id).maybeSingle()
+        await admin.from('cf_payments').update({ voided_at: new Date().toISOString(), note: `${lp.note ? lp.note + ' · ' : ''}Voided by ${email} (monthly bill payment undone)` }).eq('id', lp.id)
+        if (l) { const nb = Math.round((Number(l.balance) + Number(lp.amount)) * 100) / 100; await admin.from('cf_liabilities').update({ balance: nb, status: nb <= 0.005 ? 'paid' : 'open', updated_at: new Date().toISOString(), updated_by: email }).eq('id', l.id) }
+      }
+    }
+    await audit(admin, email, 'scheduled_payment_void', { id: p.id, amount: p.amount, due: p.due_date })
+    return json({ ok: true })
+  }
+  if (a === 'priority-list') {
+    const week = String(body.week_of || '').slice(0, 10)
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(week)) return json({ error: 'Pick the week this list is for.' }, 400)
+    const rows = (Array.isArray(body.rows) ? body.rows : []).slice(0, 300).map((r: any, k: number) => ({
+      rank: Number(r.rank) || k + 1, name: String(r.name || '').slice(0, 200), amount: r.amount == null || r.amount === '' ? null : Number(r.amount) || null,
+      liability_id: r.liability_id || null, note: r.note ? String(r.note).slice(0, 300) : null,
+    })).filter((r: any) => r.name || r.liability_id)
+    if (!rows.length) return json({ error: 'The list has no rows.' }, 400)
+    const { data, error } = await admin.from('cf_priority_lists').upsert({ week_of: week, rows, source_name: body.source_name || null, notes: body.notes || null, uploaded_by: email, updated_at: new Date().toISOString() }, { onConflict: 'week_of' }).select().single()
+    if (error) return json({ error: error.message }, 400)
+    await audit(admin, email, 'priority_list', { week_of: week, rows: rows.length, source: body.source_name || null })
+    return json({ ok: true, row: data })
+  }
+  if (a === 'priority-list-delete') {
+    const { data: old } = await admin.from('cf_priority_lists').select('*').eq('id', body.id).maybeSingle()
+    if (!old) return json({ error: 'List not found' }, 404)
+    const { error } = await admin.from('cf_priority_lists').delete().eq('id', body.id)
+    if (error) return json({ error: error.message }, 400)
+    await audit(admin, email, 'priority_list_delete', { week_of: old.week_of, rows: (old.rows || []).length })
     return json({ ok: true })
   }
   if (a === 'payment') {
