@@ -154,7 +154,7 @@ function Board({ d, reload, tab, setTab, flash, setFlash, lock }: { d: any; relo
     weekly_budget: n(d.settings.weekly_budget), quarterly_goal: n(d.settings.quarterly_goal), strategy: String(d.settings.strategy || 'smart'),
     collect_rate: d.settings.collect_rate == null ? 85 : n(d.settings.collect_rate), collect_lag_days: n(d.settings.collect_lag_days),
   }
-  const [what, setWhat] = useState<{ budget: number; strategy: string } | null>(null) // what-if overrides on the plan tab
+  const [what] = useState<{ budget: number; strategy: string } | null>(null) // weekly what-if was removed from the plan tab; the saved plan drives the forecast
   const S2: Settings = what ? { ...S, weekly_budget: what.budget, strategy: what.strategy } : S
 
   const open = L.filter(isOpen)
@@ -215,7 +215,7 @@ function Board({ d, reload, tab, setTab, flash, setFlash, lock }: { d: any; relo
       {tab === 'overview' && (d.scheduled || []).length > 0 && <div className="mb-4"><BillAlerts {...{ d, L, reload, setFlash }} /></div>}
       {tab === 'overview' && <Overview {...{ S, totals, fc, plan, free13, paidQ, qNow, quarters, open, saveSettings, setTab }} />}
       {tab === 'liabilities' && <Liabilities {...{ L, plan, save, del, reload, setFlash, payments: d.payments }} />}
-      {tab === 'plan' && <PlanTab {...{ S, S2, L, plan, fc, quarters, what, setWhat, saveSettings, d, reload, setFlash }} />}
+      {tab === 'plan' && <PlanTab {...{ S, S2, L, plan, d, reload, setFlash }} />}
       {tab === 'cash' && <CashInputs {...{ E, I, erp, fc, save, del, S }} />}
       {tab === 'advisor' && <Advisor kind="plan" runs={d.ai.filter((r: any) => r.kind === 'plan')} snapshot={snapshot} reload={reload} />}
       {tab === 'funding' && <Advisor kind="funding" runs={d.ai.filter((r: any) => r.kind === 'funding')} snapshot={snapshot} reload={reload} />}
@@ -719,48 +719,13 @@ function PriorityLists({ d, L, reload, setFlash }: any) {
 }
 
 /* ───────────── Payoff plan ───────────── */
-function PlanTab({ S, S2, L, plan, fc, quarters, what, setWhat, saveSettings, d, reload, setFlash }: any) {
-  const [budget, setBudget] = useState(String(S2.weekly_budget))
-  const [strategy, setStrategy] = useState(S2.strategy)
+function PlanTab({ S, S2, L, plan, d, reload, setFlash }: any) {
   const order = rankLiabilities(L, S2.strategy)
-  const weeks = plan.weeks.slice(0, 13)
-  const csv = () => {
-    const lines = [['Week of', 'Pay to', 'Amount'].join(',')]
-    for (const w of plan.weeks.slice(0, 104)) for (const p of w.paid) lines.push([ymd(w.start), '"' + p.name.replace(/"/g, '""') + '"', p.amount.toFixed(2)].join(','))
-    const blob = new Blob([lines.join('\n')], { type: 'text/csv' }); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `payoff-schedule-${ymd(new Date())}.csv`; a.click()
-  }
   return (
     <div className="space-y-4">
       <BillAlerts {...{ d, L, reload, setFlash }} />
       <PayToday {...{ S, d, L, reload, setFlash }} />
       <PriorityLists {...{ d, L, reload, setFlash }} />
-      <div className={card + ' p-4 flex flex-wrap items-end gap-3'}>
-        <p className="w-full font-bold text-[#1A1D2E] -mb-1">Long-range plan (the 13-week table and payoff dates below)</p>
-        <F label="Weekly amount toward debt"><input className={inp + ' w-40'} value={budget} onChange={e => setBudget(e.target.value)} /></F>
-        <F label="In this order"><select className={inp + ' w-80'} value={strategy} onChange={e => setStrategy(e.target.value)}>{Object.entries(STRATS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></F>
-        <button onClick={() => setWhat({ budget: Number(budget.replace(/[$,]/g, '')) || 0, strategy })} className="h-10 px-4 rounded-lg text-white text-sm font-bold" style={{ background: '#579bfc' }}>Run what-if</button>
-        {what && <><button onClick={() => setWhat(null)} className="h-10 px-3 rounded-lg border border-[#E4E6EE] text-sm">Back to saved plan</button>
-          <button onClick={() => { saveSettings({ weekly_budget: what.budget, strategy: what.strategy }); setWhat(null) }} className="h-10 px-3 rounded-lg text-white text-sm font-bold" style={{ background: G }}>Make this the plan</button></>}
-        <button onClick={csv} className="ml-auto h-10 px-3 rounded-lg border border-[#E4E6EE] text-sm">⬇ Schedule (CSV)</button>
-        <p className="w-full text-[12px] text-gray-500">{what ? 'What-if: ' : 'Saved plan: '}<b>{money(S2.weekly_budget)}/week</b> (less in weeks where cash would drop under the {money(S.min_reserve)} reserve), {STRATS[S2.strategy]}. Debt-free <b>{plan.debtFree ? fmtDate(plan.debtFree) : 'not within 10 years'}</b> · interest {money(plan.totalInterest)} · settlement savings {money(plan.savings)}.</p>
-      </div>
-      <div className="grid lg:grid-cols-3 gap-4">
-        <div className={card + ' p-4 lg:col-span-2 overflow-x-auto'}>
-          <p className="font-bold text-[#1A1D2E] mb-2">Next 13 weeks: who gets paid</p>
-          <table className="w-full min-w-[600px]"><thead><tr><th className={th + ' text-left'}>Week of</th><th className={th + ' text-right'}>Free cash</th><th className={th + ' text-right'}>Pay down</th><th className={th + ' text-left'}>To</th><th className={th + ' text-right'}>Cash after</th></tr></thead>
-            <tbody>{weeks.map((w: any, i: number) => (
-              <tr key={i}><td className={td}>{fmtDate(w.start)}</td><td className={td + ' text-right ' + (fc[i]?.free < 0 ? 'text-red-600' : '')}>{money(fc[i]?.free)}</td><td className={td + ' text-right font-bold'}>{money(w.total)}</td>
-                <td className={td + ' text-[12px]'}>{w.paid.length ? w.paid.map((p: any) => `${p.name} ${short$(p.amount)}`).join(' · ') : <span className="text-gray-400">nothing free this week</span>}</td>
-                <td className={td + ' text-right ' + (fc[i]?.cash < S.min_reserve ? 'text-red-600 font-semibold' : '')}>{money(fc[i]?.cash)}</td></tr>))}</tbody></table>
-        </div>
-        <div className={card + ' p-4'}>
-          <p className="font-bold text-[#1A1D2E] mb-2">Quarterly goal check</p>
-          {quarters.map((q: any) => <div key={q.q} className="flex items-center gap-2 py-1 text-[13px] border-t border-[#F0F2F6]"><span className="w-20 font-semibold">{q.q}</span>
-            <div className="flex-1 h-2 bg-[#F0F2F6] rounded-full overflow-hidden"><div className="h-full rounded-full" style={{ width: Math.min(100, q.plan / Math.max(1, q.goal) * 100) + '%', background: q.plan >= q.goal ? '#00c875' : '#fdab3d' }} /></div>
-            <span className="w-28 text-right text-[12px]">{short$(q.plan)} / {short$(q.goal)}</span></div>)}
-          <p className="text-[11px] text-gray-500 mt-2">To hit {money(S.quarterly_goal)} a quarter you need about {money(S.quarterly_goal / 13)} a week going to debt.</p>
-        </div>
-      </div>
       <div className={card + ' overflow-x-auto'}>
         <p className="font-bold text-[#1A1D2E] px-4 pt-3">Payoff order and dates</p>
         <table className="w-full min-w-[800px] mt-2"><thead><tr><th className={th + ' text-left'}>#</th><th className={th + ' text-left'}>Name</th><th className={th + ' text-right'}>Pay</th><th className={th + ' text-right'}>Paid off</th><th className={th + ' text-right'}>Interest</th><th className={th + ' text-left'}>Why here</th></tr></thead>
