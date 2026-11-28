@@ -231,6 +231,22 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
     await audit(admin, email, 'settings', Object.fromEntries(rows.map(r => [r.key, r.value])))
     return json({ ok: true })
   }
+  if (a === 'reorder') { // set the payoff order: priority 1..n for the ids given; reset clears every manual priority
+    const now = new Date().toISOString()
+    if (body.reset) {
+      const { error } = await admin.from('cf_liabilities').update({ priority: null, updated_at: now, updated_by: email }).not('priority', 'is', null)
+      if (error) return json({ error: error.message }, 400)
+      await audit(admin, email, 'payoff_order_reset', null); return json({ ok: true })
+    }
+    const ids: string[] = (Array.isArray(body.ids) ? body.ids : []).filter((x: any) => typeof x === 'string').slice(0, 500)
+    if (!ids.length) return json({ error: 'Nothing to reorder' }, 400)
+    for (let k = 0; k < ids.length; k++) {
+      const { error } = await admin.from('cf_liabilities').update({ priority: k + 1, updated_at: now, updated_by: email }).eq('id', ids[k])
+      if (error) return json({ error: error.message }, 400)
+    }
+    await audit(admin, email, 'payoff_order', { count: ids.length, first: ids.slice(0, 5) })
+    return json({ ok: true })
+  }
   if (a === 'scheduled-pay') {
     const amt = Math.round(Number(body.amount) * 100) / 100
     const due = String(body.due_date || '').slice(0, 10)
