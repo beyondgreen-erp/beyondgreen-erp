@@ -149,3 +149,120 @@ export function simulate(s: Settings, liabilities: Liability[], perWeek: (i: num
   }
   return res
 }
+
+/* ───────────── Pay today: split cash, follow the week's priority list ───────────── */
+export interface PriorityRow { rank: number; name: string; amount: number | null; liability_id: string | null; note?: string | null }
+export interface PriorityList { id: string; week_of: string; source_name: string | null; rows: PriorityRow[]; notes: string | null; uploaded_by: string | null; updated_at: string }
+export interface PayLine { id: string; name: string; amount: number; before: number; after: number; reasons: string[]; scheduledId?: string; due?: string; liabilityId?: string | null }
+export interface Scheduled { id: string; name: string; liability_id: string | null; amount: number; day_of_month: number; active: boolean; notes: string | null; created_at?: string }
+export interface ScheduledPayment { id: string; scheduled_id: string; due_date: string; amount: number; paid_on: string; note: string | null; entered_by: string | null; voided_at: string | null }
+export interface Occurrence { key: string; bill: Scheduled; due: string; amount: number; paid: number; remaining: number; days: number; payments: ScheduledPayment[] }
+
+/** Each monthly bill's due dates from last month through next month, with what was paid against each. */
+export function occurrences(bills: Scheduled[], pays: ScheduledPayment[], today = new Date()) {
+  const t0 = new Date(today.getFullYear(), today.getMonth(), today.getDate())
+  const out: Occurrence[] = []
+  for (const b of bills.filter(x => x.active)) {
+    for (const k of [-1, 0, 1]) {
+      const y = today.getFullYear(), m = today.getMonth() + k
+      const last = new Date(y, m + 1, 0).getDate()
+      const dd = new Date(y, m, Math.min(b.day_of_month, last))
+      const due = ymd(dd)
+      const ps = pays.filter(p => !p.voided_at && p.scheduled_id === b.id && p.due_date === due)
+      const paid = Math.round(ps.reduce((s, p) => s + n(p.amount), 0) * 100) / 100
+      const remaining = Math.max(0, Math.round((n(b.amount) - paid) * 100) / 100)
+      const days = Math.round((dd.getTime() - t0.getTime()) / 864e5)
+      if (k === -1 && remaining <= 0.005) continue // last month's bill already settled
+      if (b.created_at && due < String(b.created_at).slice(0, 10) && !ps.length) continue // due before the bill was added: no history to judge
+      out.push({ key: b.id + ':' + due, bill: b, due, amount: n(b.amount), paid, remaining, days, payments: ps })
+    }
+  }
+  return out.sort((a, b) => a.due.localeCompare(b.due) || a.bill.name.localeCompare(b.bill.name))
+}
+
+const STOP = /\b(inc|llc|ltd|co|corp|corporation|company|the|and|of|usa|us|group|international|intl)\b/g
+export const normName = (s: string) => String(s || '').toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').replace(STOP, ' ').replace(/\s+/g, ' ').trim()
+
+/** Best liability for a name typed on a priority list (exact, then contains, then shared words). */
+export function matchLiability(name: string, list: Liability[]): Liability | null {
+  const q = normName(name); if (!q) return null
+  const cands = list.filter(l => l.status !== 'paid')
+  const exact = cands.find(l => normName(l.name) === q || normName(l.account_code || '') === q)
+  if (exact) return exact
+  const contains = cands.filter(l => { const m = normName(l.name); return m && (m.includes(q) || q.includes(m)) })
+  if (contains.length === 1) return contains[0]
+  const qw = new Set(q.split(' ').filter(w => w.length > 1))
+  let best: Liability | null = null, score = 0
+  for (const l of (contains.length ? contains : cands)) {
+    const w = normName(l.name).split(' ').filter(x => x.length > 1)
+    const hit = w.filter(x => qw.has(x)).length
+    const s = hit / Math.max(qw.size, w.length, 1)
+    if (s > score) { score = s; best = l }
+  }
+  return score >= 0.5 ? best : null
+}
+
+/**
+ * Split today's payout pool across liabilities.
+ * 1) minimum payments (loans, cards) if asked, 2) this week's priority list in rank order
+ * (up to the amount on the list, less anything already paid this week), 3) what is left in plan order if asked.
+ */
+export function allocateToday(pool: number, L: Liability[], opts: {
+  list: PriorityRow[] | null; strategy: string; minsFirst: boolean; fillRest: boolean; paidThisWeek?: Record<string, number>
+  scheduledDue?: Occurrence[]
+}) {
+  let left = Math.max(0, Math.round(n(pool) * 100) / 100)
+  const open = L.filter(isOpen)
+  const byId = new Map(open.map(l => [l.id, l]))
+  const owed = new Map(open.map(l => [l.id, target(l)]))
+  const lines = new Map<string, PayLine>()
+  const give = (l: Liability, want: number, reason: string) => {
+    const amt = Math.floor(Math.min(left, want, owed.get(l.id) || 0) * 100) / 100
+    if (amt < 0.01) return 0
+    const cur = lines.get(l.id) || { id: l.id, name: l.name, amount: 0, before: n(l.balance), after: n(l.balance), reasons: [] }
+    cur.amount = Math.round((cur.amount + amt) * 100) / 100; cur.after = Math.round((cur.before - cur.amount) * 100) / 100
+    if (!cur.reasons.includes(reason)) cur.reasons.push(reason)
+    lines.set(l.id, cur); left = Math.round((left - amt) * 100) / 100; owed.set(l.id, (owed.get(l.id) || 0) - amt)
+    return amt
+  }
+  // 0) fixed monthly bills that are due (or overdue) come first
+  const coveredBySchedule = new Set<string>()
+  for (const o of opts.scheduledDue || []) {
+    if (left <= 0) break
+    if (o.remaining <= 0.005) continue
+    const l = o.bill.liability_id ? byId.get(o.bill.liability_id) : null
+    const amt = Math.floor(Math.min(left, o.remaining, l ? (owed.get(l.id) || 0) : Infinity) * 100) / 100
+    if (amt < 0.01) continue
+    lines.set('sch:' + o.key, { id: 'sch:' + o.key, name: o.bill.name, amount: amt, before: o.remaining, after: Math.round((o.remaining - amt) * 100) / 100,
+      reasons: [`monthly bill due ${fmtDate(o.due)}${o.days < 0 ? ` (${-o.days} days late)` : ''}`], scheduledId: o.bill.id, due: o.due, liabilityId: l?.id || null })
+    left = Math.round((left - amt) * 100) / 100
+    if (l) { owed.set(l.id, (owed.get(l.id) || 0) - amt); coveredBySchedule.add(l.id) }
+  }
+  if (opts.minsFirst) {
+    for (const l of rankLiabilities(open, opts.strategy)) {
+      if (coveredBySchedule.has(l.id)) continue
+      if (left <= 0) break
+      const m = n(l.min_payment); if (m <= 0) continue
+      const already = n(opts.paidThisWeek?.[l.id])
+      const perWeek = m // one minimum per run
+      if (already >= perWeek) continue
+      give(l, perWeek - already, 'minimum payment')
+    }
+  }
+  const unmatched: PriorityRow[] = []
+  if (opts.list) {
+    for (const r of [...opts.list].sort((a, b) => a.rank - b.rank)) {
+      if (left <= 0) break
+      const l = r.liability_id ? byId.get(r.liability_id) : null
+      if (!l) { unmatched.push(r); continue }
+      const fromSched = Array.from(lines.values()).filter(x => x.liabilityId === l.id).reduce((t, x) => t + x.amount, 0)
+      const cap = r.amount != null && r.amount > 0 ? Math.max(0, r.amount - n(opts.paidThisWeek?.[l.id]) - (lines.get(l.id)?.amount || 0) - fromSched) : Infinity
+      give(l, cap, `priority list #${r.rank}${r.amount ? ` (up to ${money(r.amount)} this week)` : ''}`)
+    }
+  }
+  if (opts.fillRest || !opts.list) {
+    for (const l of rankLiabilities(open, opts.strategy)) { if (left <= 0) break; give(l, Infinity, opts.list ? 'money left, plan order' : 'plan order') }
+  }
+  const out = Array.from(lines.values())
+  return { lines: out, total: out.reduce((t, x) => t + x.amount, 0), left, unmatched }
+}

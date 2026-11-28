@@ -10,6 +10,8 @@ import {
   type Liability, type Expense, type Income, type Erp, type Settings,
   n, money, short$, fmtDate, ymd, parse, addDays, monday, quarterOf, weeklyOf, kindLabel, isOpen, target, over90,
   payoffWeeks, rankLiabilities, forecast, simulate,
+  type PriorityList, type PriorityRow, type PayLine, allocateToday, matchLiability,
+  type Scheduled, type Occurrence, occurrences,
 } from './engine'
 
 const G = '#127a4a'
@@ -210,9 +212,10 @@ function Board({ d, reload, tab, setTab, flash, setFlash, lock }: { d: any; relo
       </div>
       {flash && <div className={`mb-3 rounded-xl border text-sm px-4 py-3 ${flash.startsWith('⚠') ? 'bg-amber-50 border-amber-300 text-amber-900' : 'bg-emerald-50 border-emerald-200 text-emerald-800'}`}>{flash}</div>}
 
+      {tab === 'overview' && (d.scheduled || []).length > 0 && <div className="mb-4"><BillAlerts {...{ d, L, reload, setFlash }} /></div>}
       {tab === 'overview' && <Overview {...{ S, totals, fc, plan, free13, paidQ, qNow, quarters, open, saveSettings, setTab }} />}
       {tab === 'liabilities' && <Liabilities {...{ L, plan, save, del, reload, setFlash, payments: d.payments }} />}
-      {tab === 'plan' && <PlanTab {...{ S, S2, L, plan, fc, quarters, what, setWhat, saveSettings }} />}
+      {tab === 'plan' && <PlanTab {...{ S, S2, L, plan, fc, quarters, what, setWhat, saveSettings, d, reload, setFlash }} />}
       {tab === 'cash' && <CashInputs {...{ E, I, erp, fc, save, del, S }} />}
       {tab === 'advisor' && <Advisor kind="plan" runs={d.ai.filter((r: any) => r.kind === 'plan')} snapshot={snapshot} reload={reload} />}
       {tab === 'funding' && <Advisor kind="funding" runs={d.ai.filter((r: any) => r.kind === 'funding')} snapshot={snapshot} reload={reload} />}
@@ -424,8 +427,299 @@ function PayModal({ l, onClose, done }: { l: Liability; onClose: () => void; don
     </Modal>)
 }
 
+/* ───────────── Fixed monthly bills: high-alert table (user input only) ───────────── */
+function BillAlerts({ d, L, reload, setFlash }: any) {
+  const bills: Scheduled[] = d.scheduled || []
+  const occ = useMemo(() => occurrences(bills, d.scheduledPayments || []), [d]) // eslint-disable-line react-hooks/exhaustive-deps
+  const shown = occ.filter(o => o.remaining > 0.005 ? o.days <= 35 : o.days >= -31 && o.days <= 35)
+  const wkList = pickList(d.priorityLists || [])
+  const onList = (lid: string | null) => lid && wkList ? wkList.rows.find(r => r.liability_id === lid) : null
+  const [pay, setPay] = useState<Occurrence | null>(null)
+  const [manage, setManage] = useState(false)
+  const dueSoon = occ.filter(o => o.remaining > 0.005 && o.days <= 7)
+  const tone = (o: Occurrence) => o.remaining <= 0.005 ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : o.days < 0 ? 'bg-red-100 text-red-800 border-red-300' : o.days <= 3 ? 'bg-red-50 text-red-700 border-red-200' : o.days <= 7 ? 'bg-amber-50 text-amber-800 border-amber-200' : 'bg-gray-50 text-gray-600 border-gray-200'
+  const label = (o: Occurrence) => o.remaining <= 0.005 ? 'Paid' : o.days < 0 ? `${-o.days} days late` : o.days === 0 ? 'Due today' : `Due in ${o.days} days`
+  return (
+    <div className={card + ' p-4 border-l-4'} style={{ borderLeftColor: dueSoon.length ? '#d83a52' : G }}>
+      <div className="flex flex-wrap items-center gap-2 mb-2">
+        <p className="font-bold text-[#1A1D2E] mr-auto">🔔 Fixed monthly bills {dueSoon.length > 0 && <span className="ml-1 text-[12px] font-bold text-red-700">{dueSoon.length} due within 7 days · {money(dueSoon.reduce((t, o) => t + o.remaining, 0))}</span>}</p>
+        <button onClick={() => setManage(true)} className="h-8 px-3 rounded-lg border border-[#E4E6EE] text-xs font-semibold">Manage list ({bills.length})</button>
+      </div>
+      {!bills.length ? <p className="text-sm text-gray-500">Add the bills that must be paid on set days each month (rent, payroll, loan payments, insurance). They show here by due date and are paid first in Pay today.</p> : (
+        <div className="overflow-x-auto"><table className="w-full min-w-[760px]"><thead><tr><th className={th + ' text-left'}>Due</th><th className={th + ' text-left'}>Bill</th><th className={th + ' text-right'}>Amount</th><th className={th + ' text-right'}>Paid</th><th className={th + ' text-right'}>Remaining</th><th className={th + ' text-left'}>Status</th><th className={th} /></tr></thead>
+          <tbody>{shown.map(o => { const lr = onList(o.bill.liability_id); const lib = (L as Liability[]).find(x => x.id === o.bill.liability_id); return (
+            <tr key={o.key} className={o.remaining <= 0.005 ? 'opacity-60' : ''}>
+              <td className={td + ' whitespace-nowrap font-semibold'}>{fmtDate(o.due)}</td>
+              <td className={td}><b>{o.bill.name}</b>{lib && <span className="text-[11px] text-gray-400"> · {lib.name} balance {short$(lib.balance)}</span>}{lr && <span className="ml-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#EEF4FF] text-[#1f4fa3]">also #{lr.rank} on this week&apos;s list</span>}</td>
+              <td className={td + ' text-right'}>{money(o.amount, 2)}</td>
+              <td className={td + ' text-right'}>{o.paid ? money(o.paid, 2) : '—'}</td>
+              <td className={td + ' text-right font-bold ' + (o.remaining > 0.005 ? 'text-[#1A1D2E]' : 'text-emerald-700')}>{money(o.remaining, 2)}</td>
+              <td className={td}><span className={`text-[11px] font-bold px-2 py-0.5 rounded-full border ${tone(o)}`}>{label(o)}</span></td>
+              <td className={td + ' text-right whitespace-nowrap'}>
+                {o.remaining > 0.005 && <button onClick={() => setPay(o)} className="h-8 px-3 rounded-lg text-white text-xs font-bold" style={{ background: G }}>Confirm payment</button>}
+                {o.payments.map(p => <button key={p.id} title={`Paid ${money(p.amount, 2)} on ${fmtDate(p.paid_on)} by ${p.entered_by || ''}. Click to undo.`} onClick={async () => { if (!window.confirm(`Undo the ${money(p.amount, 2)} payment for ${o.bill.name}?`)) return; const r = await api('scheduled-void', { id: p.id }); setFlash(r.ok ? '↩ Payment undone.' : '⚠ ' + r.error); reload() }} className="ml-1 text-[11px] text-gray-400 underline">undo {short$(p.amount)}</button>)}
+              </td></tr>) })}</tbody></table></div>)}
+      {pay && <BillPayModal o={pay} onClose={() => setPay(null)} done={(m: string) => { setPay(null); setFlash(m); reload() }} />}
+      {manage && <BillManager bills={bills} L={L} onClose={() => setManage(false)} reload={reload} setFlash={setFlash} />}
+    </div>)
+}
+function BillPayModal({ o, onClose, done }: { o: Occurrence; onClose: () => void; done: (m: string) => void }) {
+  const [amt, setAmt] = useState(o.remaining.toFixed(2))
+  const [date, setDate] = useState(ymd(new Date()))
+  const [method, setMethod] = useState('ACH')
+  const [note, setNote] = useState('')
+  const [err, setErr] = useState(''); const [busy, setBusy] = useState(false)
+  const a = Number(amt.replace(/[$,\s]/g, '')) || 0
+  async function go() {
+    if (!(a > 0)) { setErr('Enter the amount paid.'); return }
+    setBusy(true); const r = await api('scheduled-pay', { scheduled_id: o.bill.id, due_date: o.due, amount: a, paid_on: date, method, note }); setBusy(false)
+    if (!r.ok) { setErr(r.error); return }
+    const rem = Math.max(0, o.remaining - a)
+    done(`✓ ${money(a, 2)} paid to ${o.bill.name} (due ${fmtDate(o.due)}). ${rem > 0.005 ? `Remaining on this bill: ${money(rem, 2)}.` : 'This bill is paid for the month.'}${r.balance != null ? ` Linked balance now ${money(r.balance, 2)}.` : ''}`)
+  }
+  return (
+    <Modal title={`Confirm payment: ${o.bill.name}`} onClose={onClose}>
+      <p className="text-sm text-gray-500 mb-3">Due {fmtDate(o.due)} · bill {money(o.amount, 2)} · already paid {money(o.paid, 2)} · remaining <b>{money(o.remaining, 2)}</b></p>
+      <div className="grid grid-cols-2 gap-3">
+        <F label="Amount paid"><input autoFocus className={inp} value={amt} onChange={e => setAmt(e.target.value)} /></F>
+        <F label="Date paid"><input type="date" className={inp} value={date} onChange={e => setDate(e.target.value)} /></F>
+        <F label="Method"><select className={inp} value={method} onChange={e => setMethod(e.target.value)}>{['ACH', 'Wire', 'Check', 'Card', 'Autopay', 'Other'].map(m => <option key={m}>{m}</option>)}</select></F>
+        <F label="Note / ref #"><input className={inp} value={note} onChange={e => setNote(e.target.value)} /></F>
+      </div>
+      <p className={`mt-3 text-sm font-semibold ${o.remaining - a > 0.005 ? 'text-amber-700' : 'text-emerald-700'}`}>{o.remaining - a > 0.005 ? `Remaining after this payment: ${money(o.remaining - a, 2)}` : a - o.remaining > 0.005 ? `This is ${money(a - o.remaining, 2)} more than what is due.` : 'This pays the bill in full for the month.'}</p>
+      {err && <p className="mt-2 text-sm text-red-700">{err}</p>}
+      <div className="flex gap-2 mt-4"><button onClick={onClose} className="ml-auto h-10 px-4 rounded-lg border border-[#E4E6EE] text-sm">Cancel</button><button onClick={go} disabled={busy} className="h-10 px-5 rounded-lg text-white text-sm font-bold disabled:opacity-50" style={{ background: G }}>{busy ? 'Saving…' : 'Confirm payment'}</button></div>
+    </Modal>)
+}
+function BillManager({ bills, L, onClose, reload, setFlash }: any) {
+  const [e, setE] = useState<any>(null)
+  const open = (L as Liability[]).filter(l => l.status !== 'paid').sort((a, b) => a.name.localeCompare(b.name))
+  async function save() {
+    const amount = Number(String(e.amount).replace(/[$,\s]/g, '')), day = Number(e.day_of_month)
+    if (!e.name?.trim() || !(amount > 0) || !(day >= 1 && day <= 31)) { setFlash('⚠ Name, amount and a day of the month (1 to 31) are needed.'); return }
+    const r = await api('save', { type: 'scheduled', row: { ...e, amount, day_of_month: day, liability_id: e.liability_id || null } })
+    setFlash(r.ok ? '✓ Monthly bill saved.' : '⚠ ' + r.error); if (r.ok) { setE(null); reload() }
+  }
+  return (
+    <Modal title="Fixed monthly bills" onClose={onClose}>
+      <p className="text-[12px] text-gray-500 mb-2">Only what you enter here. Uploading a weekly priority list never changes this list.</p>
+      {(bills as Scheduled[]).map(b => <div key={b.id} className={`flex items-center gap-2 py-1.5 border-t border-[#F0F2F6] text-[13px] ${b.active ? '' : 'opacity-50'}`}>
+        <span className="w-14 text-gray-500">day {b.day_of_month}</span><button onClick={() => setE({ ...b })} className="flex-1 text-left font-semibold">{b.name}</button><span>{money(b.amount, 2)}</span>
+        <button onClick={async () => { if (!window.confirm(`Delete ${b.name} from the monthly bills? Its payment history goes too.`)) return; const r = await api('delete', { type: 'scheduled', id: b.id }); setFlash(r.ok ? '🗑 Deleted.' : '⚠ ' + r.error); reload() }} className="text-xs text-red-500">Delete</button></div>)}
+      {!e && <button onClick={() => setE({ name: '', amount: '', day_of_month: 1, liability_id: '', active: true, notes: '' })} className="mt-3 h-9 px-3 rounded-lg text-white text-sm font-bold" style={{ background: G }}>+ Add a monthly bill</button>}
+      {e && <div className="mt-3 rounded-xl border border-[#E4E6EE] p-3 grid grid-cols-2 gap-3">
+        <div className="col-span-2"><F label="Pay to"><input className={inp} value={e.name} onChange={x => setE({ ...e, name: x.target.value })} placeholder="Rent, payroll, SBA loan…" /></F></div>
+        <F label="Amount each month"><input className={inp} value={e.amount} onChange={x => setE({ ...e, amount: x.target.value })} /></F>
+        <F label="Day of the month it is due"><input className={inp} type="number" min={1} max={31} value={e.day_of_month} onChange={x => setE({ ...e, day_of_month: x.target.value })} /></F>
+        <div className="col-span-2"><F label="Lowers this liability when paid (optional)"><select className={inp} value={e.liability_id || ''} onChange={x => setE({ ...e, liability_id: x.target.value })}><option value="">— not a liability on this board —</option>{open.map(l => <option key={l.id} value={l.id}>{l.name} ({short$(l.balance)})</option>)}</select></F></div>
+        <div className="col-span-2"><F label="Notes"><input className={inp} value={e.notes || ''} onChange={x => setE({ ...e, notes: x.target.value })} /></F></div>
+        <label className="text-sm flex items-center gap-2"><input type="checkbox" checked={!!e.active} onChange={x => setE({ ...e, active: x.target.checked })} /> Active</label>
+        <div className="flex gap-2 justify-end"><button onClick={() => setE(null)} className="h-9 px-3 rounded-lg border border-[#E4E6EE] text-sm">Cancel</button><button onClick={save} className="h-9 px-4 rounded-lg text-white text-sm font-bold" style={{ background: G }}>Save</button></div>
+      </div>}
+    </Modal>)
+}
+
+/* ───────────── Pay today (split cash, follow the week's priority list) ───────────── */
+const num$ = (x: any) => Number(String(x ?? '').replace(/[$,\s%]/g, '')) || 0
+const nextMonday = () => addDays(monday(new Date()), 7)
+function pickList(lists: PriorityList[]) {
+  const wk = ymd(monday(new Date()))
+  return lists.find(x => x.week_of === wk) || lists.filter(x => x.week_of <= ymd(new Date())).sort((a, b) => b.week_of.localeCompare(a.week_of))[0] || null
+}
+function PayToday({ S, d, L, reload, setFlash }: any) {
+  const lists: PriorityList[] = d.priorityLists || []
+  const [cash, setCash] = useState('')
+  const [wc, setWc] = useState(String(d.settings.working_capital_pct ?? 30))
+  const [listId, setListId] = useState<string>(() => pickList(lists)?.id || '')
+  const [minsFirst, setMinsFirst] = useState(true)
+  const [fillRest, setFillRest] = useState(true)
+  const [strategy, setStrategy] = useState(S.strategy)
+  const [edit, setEdit] = useState<Record<string, string>>({})
+  const [billsFirst, setBillsFirst] = useState(true)
+  const sunday = ymd(addDays(monday(new Date()), 6))
+  const billsDue = useMemo(() => occurrences(d.scheduled || [], d.scheduledPayments || []).filter(o => o.remaining > 0.005 && o.due <= sunday), [d]) // eslint-disable-line react-hooks/exhaustive-deps
+  const [busy, setBusy] = useState(false)
+  const total = num$(cash), pct = Math.min(100, Math.max(0, num$(wc)))
+  const keep = Math.round(total * pct) / 100, pool = Math.max(0, total - keep)
+  const list = lists.find(x => x.id === listId) || null
+  const wkStart = monday(new Date())
+  const paidThisWeek = useMemo(() => {
+    const m: Record<string, number> = {}
+    for (const p of d.payments || []) if (!p.voided_at && parse(p.paid_on) >= wkStart) m[p.liability_id] = (m[p.liability_id] || 0) + n(p.amount)
+    return m
+  }, [d]) // eslint-disable-line react-hooks/exhaustive-deps
+  const res = useMemo(() => allocateToday(pool, L, { list: list ? list.rows : null, strategy, minsFirst, fillRest, paidThisWeek, scheduledDue: billsFirst ? billsDue : [] }), [pool, listId, strategy, minsFirst, fillRest, billsFirst, d]) // eslint-disable-line react-hooks/exhaustive-deps
+  const amt = (x: PayLine) => edit[x.id] != null ? num$(edit[x.id]) : x.amount
+  const payTotal = res.lines.reduce((t, x) => t + amt(x), 0)
+  const leftOver = total - keep - payTotal
+  const csv = () => {
+    const lines = [['Pay to', 'Amount', 'Balance now', 'Balance after', 'Why'].join(',')]
+    for (const x of res.lines) lines.push(['"' + x.name.replace(/"/g, '""') + '"', amt(x).toFixed(2), x.before.toFixed(2), (x.before - amt(x)).toFixed(2), '"' + x.reasons.join('; ') + '"'].join(','))
+    lines.push(['"Kept for working capital"', keep.toFixed(2), '', '', ''].join(','))
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv' }); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `pay-today-${ymd(new Date())}.csv`; a.click()
+  }
+  async function recordAll() {
+    const rows = res.lines.filter(x => amt(x) > 0)
+    if (!rows.length) return
+    if (!window.confirm(`Record ${rows.length} payments totaling ${money(payTotal, 2)} on this board as paid today?\n\nThis only updates the balances here. Send the money in the bank and record it in QuickBooks yourself.`)) return
+    setBusy(true); let ok = 0; const errs: string[] = []
+    for (const x of rows) {
+      const r = x.scheduledId ? await api('scheduled-pay', { scheduled_id: x.scheduledId, due_date: x.due, amount: amt(x), paid_on: ymd(new Date()), method: 'ACH', note: 'Pay today plan' })
+        : await api('payment', { liability_id: x.id, amount: amt(x), paid_on: ymd(new Date()), method: 'ACH', note: `Pay today plan${list ? ` · list week of ${list.week_of}` : ''}` })
+      if (r.ok) ok++; else errs.push(`${x.name}: ${r.error}`)
+    }
+    setBusy(false); setEdit({})
+    setFlash(errs.length ? `⚠ Recorded ${ok} of ${rows.length}. ${errs.join(' · ')}` : `✓ Recorded ${ok} payments totaling ${money(payTotal, 2)}.`); reload()
+  }
+  return (
+    <div className={card + ' p-4 space-y-3'}>
+      <div className="flex items-center"><p className="font-bold text-[#1A1D2E] mr-auto">Pay today: how much do we have, and who gets it?</p>
+        <span className="text-[11px] text-gray-400">Week of {fmtDate(wkStart)}</span></div>
+      <div className="flex flex-wrap items-end gap-3">
+        <F label="Cash we have today"><input className={inp + ' w-40'} value={cash} placeholder="$12,000" onChange={e => setCash(e.target.value)} /></F>
+        <F label={`Keep for working capital: ${pct}%`}><div className="flex items-center gap-2"><input type="range" min={0} max={100} step={5} value={pct} onChange={e => setWc(e.target.value)} className="w-40 accent-[#127a4a]" /><input className={inp + ' w-20'} value={wc} onChange={e => setWc(e.target.value)} /></div></F>
+        <div className="flex gap-2">
+          <div className="rounded-xl bg-[#F3FAF6] border border-[#CFE3DA] px-3 py-1.5"><p className="text-[10px] uppercase text-gray-500 font-semibold">Keep</p><p className="font-extrabold" style={{ color: G }}>{money(keep)}</p></div>
+          <div className="rounded-xl bg-[#EEF4FF] border border-[#CFDDF5] px-3 py-1.5"><p className="text-[10px] uppercase text-gray-500 font-semibold">To pay out</p><p className="font-extrabold text-[#1f4fa3]">{money(pool)}</p></div>
+        </div>
+        <button onClick={() => api('settings', { values: { working_capital_pct: pct } }).then(r => setFlash(r.ok ? `✓ ${pct}% is now the default working capital share.` : '⚠ ' + r.error))} className="h-9 px-3 rounded-lg border border-[#E4E6EE] text-xs">Save {pct}% as default</button>
+      </div>
+      <div className="flex flex-wrap items-end gap-3">
+        <F label="Priority list"><select className={inp + ' w-72'} value={listId} onChange={e => setListId(e.target.value)}>
+          <option value="">No list: use the plan order</option>
+          {lists.map(x => <option key={x.id} value={x.id}>Week of {fmtDate(x.week_of)} · {x.rows.length} names{x.week_of === ymd(wkStart) ? ' (this week)' : ''}</option>)}
+        </select></F>
+        <F label="Then / otherwise in this order"><select className={inp + ' w-72'} value={strategy} onChange={e => setStrategy(e.target.value)}>{Object.entries(STRATS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></F>
+        <label className="text-[12px] text-gray-600 flex items-center gap-1.5 h-10"><input type="checkbox" checked={billsFirst} onChange={e => setBillsFirst(e.target.checked)} /> Pay monthly bills due by {fmtDate(sunday)} first ({billsDue.length}, {money(billsDue.reduce((t, o) => t + o.remaining, 0))})</label>
+        <label className="text-[12px] text-gray-600 flex items-center gap-1.5 h-10"><input type="checkbox" checked={minsFirst} onChange={e => setMinsFirst(e.target.checked)} /> Cover minimum payments first</label>
+        {list && <label className="text-[12px] text-gray-600 flex items-center gap-1.5 h-10"><input type="checkbox" checked={fillRest} onChange={e => setFillRest(e.target.checked)} /> If money is left after the list, keep going in plan order</label>}
+      </div>
+      {!lists.length && <p className="text-[12px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">No priority list uploaded yet, so this uses the plan order. Upload next week&apos;s list below.</p>}
+      {list && list.week_of !== ymd(wkStart) && <p className="text-[12px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">There is no list for this week yet; using the list for the week of {fmtDate(list.week_of)}.</p>}
+      {total > 0 && keep < S.min_reserve && <p className="text-[12px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">You are keeping {money(keep)}, below the {money(S.min_reserve)} minimum reserve set on the Overview tab.</p>}
+      {res.unmatched.length > 0 && <p className="text-[12px] text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">Not on this board, skipped: {res.unmatched.map(r => `#${r.rank} ${r.name}`).join(', ')}. Match them in the list below or add them on the Liabilities tab.</p>}
+      {total > 0 && (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[720px]"><thead><tr><th className={th + ' text-left'}>#</th><th className={th + ' text-left'}>Pay to</th><th className={th + ' text-right'}>Amount</th><th className={th + ' text-right'}>Balance now</th><th className={th + ' text-right'}>After</th><th className={th + ' text-left'}>Why</th></tr></thead>
+            <tbody>
+              {res.lines.map((x, i) => <tr key={x.id}><td className={td + ' text-gray-400'}>{i + 1}</td><td className={td}><b>{x.name}</b></td>
+                <td className={td + ' text-right'}><input className="h-8 w-28 text-right border border-[#E4E6EE] rounded-md px-2 text-[13px] font-bold" value={edit[x.id] ?? x.amount.toFixed(2)} onChange={e => setEdit({ ...edit, [x.id]: e.target.value })} /></td>
+                <td className={td + ' text-right'}>{money(x.before, 2)}</td><td className={td + ' text-right ' + (x.before - amt(x) <= 0.5 ? 'text-emerald-700 font-semibold' : '')}>{x.before - amt(x) <= 0.5 ? 'paid off' : money(x.before - amt(x), 2)}</td>
+                <td className={td + ' text-[12px] text-gray-500'}>{x.reasons.join(' · ')}</td></tr>)}
+              {!res.lines.length && <tr><td className={td + ' text-gray-400'} colSpan={6}>Nothing to pay with these settings.</td></tr>}
+              <tr><td className={td} /><td className={td + ' font-bold'}>Total to pay</td><td className={td + ' text-right font-extrabold'}>{money(payTotal, 2)}</td><td className={td} colSpan={3}><span className="text-[12px] text-gray-500">Keep {money(keep, 2)} for working capital{Math.abs(leftOver) >= 0.01 ? ` · ${leftOver > 0 ? `${money(leftOver, 2)} not allocated (stays in working capital)` : `${money(-leftOver, 2)} over the payout amount`}` : ''}</span></td></tr>
+            </tbody></table>
+          <div className="flex gap-2 mt-3">
+            <button onClick={csv} className="h-9 px-3 rounded-lg border border-[#E4E6EE] text-sm">⬇ Pay list (CSV)</button>
+            {Object.keys(edit).length > 0 && <button onClick={() => setEdit({})} className="h-9 px-3 rounded-lg border border-[#E4E6EE] text-sm">Reset amounts</button>}
+            <button onClick={recordAll} disabled={busy || payTotal <= 0} className="ml-auto h-9 px-4 rounded-lg text-white text-sm font-bold disabled:opacity-40" style={{ background: G }}>{busy ? 'Recording…' : 'Mark these as paid'}</button>
+          </div>
+          <p className="text-[11px] text-gray-400 mt-1">Mark these as paid only after the payments go out. It lowers the balances on this board; it does not send money.</p>
+        </div>)}
+    </div>)
+}
+
+/* ───────────── Weekly priority lists (upload, match, save) ───────────── */
+function PriorityLists({ d, L, reload, setFlash }: any) {
+  const lists: PriorityList[] = d.priorityLists || []
+  const open = (L as Liability[]).filter(isOpen).sort((a, b) => a.name.localeCompare(b.name))
+  const [draft, setDraft] = useState<{ week_of: string; source_name: string; rows: PriorityRow[] } | null>(null)
+  const [paste, setPaste] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const fromTable = (table: any[][], source: string) => {
+    const rows0 = table.map(r => r.map(c => String(c ?? '').trim())).filter(r => r.some(Boolean))
+    if (!rows0.length) { setErr('That file has no rows.'); return }
+    const hdr = rows0[0].map(h => h.toLowerCase())
+    const find = (re: RegExp) => hdr.findIndex(h => re.test(h))
+    const iNote = find(/note|comment|memo/)
+    let iName = find(/vendor|supplier|payee|pay to|name|liabilit|creditor|company/), iAmt = find(/amount|pay|\$|total/), iRank = find(/priority|rank|order|^#$|no\.?$/)
+    const hasHeader = iName >= 0 || iAmt >= 0
+    const body = hasHeader ? rows0.slice(1) : rows0
+    if (!hasHeader) { // guess: first mostly-text column is the name, first mostly-number column the amount
+      const isNum = (s: string) => /^\(?-?\$?[\d,]+(\.\d+)?\)?$/.test(s)
+      const cols = Math.max(...body.map(r => r.length))
+      for (let c = 0; c < cols; c++) { const v = body.map(r => r[c] || ''); const numFrac = v.filter(isNum).length / Math.max(1, v.filter(Boolean).length)
+        if (iName < 0 && numFrac < 0.5 && v.some(Boolean)) iName = c; else if (iAmt < 0 && numFrac >= 0.5 && c !== iName) iAmt = c }
+      if (iRank === iName) iRank = -1
+    }
+    if (iName < 0) { setErr('Could not find a vendor or name column.'); return }
+    const rows: PriorityRow[] = body.map((r, k) => {
+      const name = (r[iName] || '').replace(/^\s*\d+[.)\-]\s*/, '')
+      const a = iAmt >= 0 ? num$(r[iAmt]) : 0
+      const rank = iRank >= 0 && num$(r[iRank]) > 0 ? num$(r[iRank]) : k + 1
+      return { rank, name, amount: a > 0 ? a : null, liability_id: matchLiability(name, L)?.id || null, note: iNote >= 0 ? r[iNote] || null : null }
+    }).filter(r => r.name).sort((a, b) => a.rank - b.rank)
+    setErr(''); setDraft({ week_of: ymd(nextMonday()), source_name: source, rows })
+  }
+  async function onFile(f: File) {
+    setErr('')
+    try {
+      const XLSX = await import('xlsx')
+      const wb = XLSX.read(await f.arrayBuffer(), { type: 'array' })
+      const table = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: '' }) as any[][]
+      fromTable(table, f.name)
+    } catch (e: any) { setErr('Could not read that file: ' + (e?.message || e)) }
+  }
+  const fromPaste = () => {
+    const lines = paste.split(/\r?\n/).map(s => s.trim()).filter(Boolean)
+    const table = lines.map(ln => {
+      if (ln.includes('\t')) return ln.split('\t')
+      const m = ln.match(/^(?:#?\s*(\d+)[.)\-:]?\s+)?(.*?)[\s,:\-–]+\(?\$?\s*([\d,]+(?:\.\d+)?)\)?\s*$/)
+      if (m) return [m[1] || '', m[2], m[3]]
+      return [(ln.match(/^#?\s*(\d+)[.)\-:]/) || [])[1] || '', ln.replace(/^#?\s*\d+[.)\-:]\s*/, ''), '']
+    })
+    fromTable([['priority', 'name', 'amount'], ...table], 'Pasted list')
+  }
+  async function save() {
+    if (!draft) return
+    setBusy(true); const r = await api('priority-list', draft); setBusy(false)
+    if (!r.ok) { setErr(r.error); return }
+    setFlash(`✓ Priority list saved for the week of ${fmtDate(draft.week_of)} (${draft.rows.length} names).`); setDraft(null); setPaste(''); reload()
+  }
+  const setRow = (i: number, patch: Partial<PriorityRow>) => setDraft(dr => dr && ({ ...dr, rows: dr.rows.map((r, k) => k === i ? { ...r, ...patch } : r) }))
+  const move = (i: number, dir: -1 | 1) => setDraft(dr => { if (!dr) return dr; const rows = [...dr.rows]; const j = i + dir; if (j < 0 || j >= rows.length) return dr; [rows[i], rows[j]] = [rows[j], rows[i]]; return { ...dr, rows: rows.map((r, k) => ({ ...r, rank: k + 1 })) } })
+  const loadEdit = (x: PriorityList) => setDraft({ week_of: x.week_of, source_name: x.source_name || 'Edited list', rows: x.rows.map(r => ({ ...r })) })
+  const template = () => { const csv = 'Priority,Vendor,Amount,Note\n1,Example Supplier Inc,2500,Critical resin supplier\n2,Example Freight Co,,Pay in full\n'; const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = 'priority-list-template.csv'; a.click() }
+  return (
+    <div className={card + ' p-4 space-y-3'}>
+      <div className="flex flex-wrap items-center gap-2"><p className="font-bold text-[#1A1D2E] mr-auto">Weekly priority list</p>
+        <button onClick={template} className="h-9 px-3 rounded-lg border border-[#E4E6EE] text-xs">⬇ Template</button>
+        <label className="h-9 px-3 rounded-lg text-white text-xs font-bold flex items-center cursor-pointer" style={{ background: G }}>⬆ Upload list (Excel or CSV)<input type="file" accept=".xlsx,.xls,.csv,.txt" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) onFile(f); e.currentTarget.value = '' }} /></label></div>
+      <p className="text-[12px] text-gray-500">Once a week, upload who to pay the following week, in order. Columns: Priority (optional, else row order), Vendor, Amount (optional cap for the week; blank means up to the full balance), Note. Or paste lines like <b>1. ABC Packaging 2,500</b>.</p>
+      {!draft && <div className="flex gap-2 items-start"><textarea value={paste} onChange={e => setPaste(e.target.value)} rows={3} placeholder={'1. ABC Packaging 2,500\n2. XYZ Freight\n3. Resin Supplier 4,000'} className="flex-1 border border-[#E4E6EE] rounded-lg px-3 py-2 text-sm" />
+        <button onClick={fromPaste} disabled={!paste.trim()} className="h-10 px-3 rounded-lg border border-[#E4E6EE] text-sm disabled:opacity-40">Read pasted list</button></div>}
+      {err && <p className="text-sm text-red-700">{err}</p>}
+      {draft && <div className="rounded-xl border border-[#CFE3DA] bg-[#F7FBF9] p-3">
+        <div className="flex flex-wrap items-end gap-3 mb-2">
+          <F label="This list is for the week of (Monday)"><input type="date" className={inp + ' w-44'} value={draft.week_of} onChange={e => setDraft({ ...draft, week_of: ymd(monday(parse(e.target.value))) })} /></F>
+          <p className="text-[12px] text-gray-500 pb-2">{draft.source_name} · {draft.rows.length} names · {draft.rows.filter(r => !r.liability_id).length} not matched</p>
+          <button onClick={() => setDraft(null)} className="ml-auto h-9 px-3 rounded-lg border border-[#E4E6EE] text-sm">Cancel</button>
+          <button onClick={save} disabled={busy} className="h-9 px-4 rounded-lg text-white text-sm font-bold disabled:opacity-50" style={{ background: G }}>{busy ? 'Saving…' : lists.some(x => x.week_of === draft.week_of) ? 'Replace this week\'s list' : 'Save list'}</button>
+        </div>
+        <div className="overflow-x-auto"><table className="w-full min-w-[720px]"><thead><tr><th className={th + ' text-left'}>#</th><th className={th + ' text-left'}>Name on the list</th><th className={th + ' text-left'}>Liability on this board</th><th className={th + ' text-right'}>Amount (optional)</th><th className={th + ' text-left'}>Note</th><th className={th} /></tr></thead>
+          <tbody>{draft.rows.map((r, i) => <tr key={i} className={r.liability_id ? '' : 'bg-red-50'}>
+            <td className={td + ' text-gray-500'}>{r.rank}</td><td className={td}>{r.name}</td>
+            <td className={td}><select className="h-8 w-64 border border-[#E4E6EE] rounded-md px-2 text-[12px]" value={r.liability_id || ''} onChange={e => setRow(i, { liability_id: e.target.value || null })}>
+              <option value="">— not matched, will be skipped —</option>{open.map(l => <option key={l.id} value={l.id}>{l.name} ({short$(l.balance)})</option>)}</select></td>
+            <td className={td + ' text-right'}><input className="h-8 w-28 text-right border border-[#E4E6EE] rounded-md px-2 text-[12px]" value={r.amount ?? ''} placeholder="full balance" onChange={e => setRow(i, { amount: num$(e.target.value) || null })} /></td>
+            <td className={td}><input className="h-8 w-48 border border-[#E4E6EE] rounded-md px-2 text-[12px]" value={r.note || ''} onChange={e => setRow(i, { note: e.target.value })} /></td>
+            <td className={td + ' whitespace-nowrap'}><button onClick={() => move(i, -1)} className="px-1 text-gray-500">▲</button><button onClick={() => move(i, 1)} className="px-1 text-gray-500">▼</button><button onClick={() => setDraft({ ...draft, rows: draft.rows.filter((_, k) => k !== i).map((x, k) => ({ ...x, rank: k + 1 })) })} className="px-1 text-red-500">✕</button></td></tr>)}</tbody></table></div>
+      </div>}
+      {lists.length > 0 && <div>
+        <p className="text-[11px] uppercase tracking-wide text-gray-400 font-semibold mb-1">Saved lists</p>
+        {lists.map(x => <div key={x.id} className="flex items-center gap-2 py-1.5 border-t border-[#F0F2F6] text-[13px]">
+          <span className="font-semibold w-36">Week of {fmtDate(x.week_of)}</span>
+          <span className="flex-1 text-gray-500 truncate">{x.rows.slice(0, 6).map(r => r.name).join(', ')}{x.rows.length > 6 ? ` +${x.rows.length - 6} more` : ''}</span>
+          <span className="text-[11px] text-gray-400">{x.uploaded_by?.split('@')[0]}</span>
+          <button onClick={() => loadEdit(x)} className="text-xs text-[#0071ce]">Edit</button>
+          <button onClick={async () => { if (!window.confirm(`Delete the list for the week of ${fmtDate(x.week_of)}?`)) return; const r = await api('priority-list-delete', { id: x.id }); setFlash(r.ok ? '🗑 List deleted.' : '⚠ ' + r.error); reload() }} className="text-xs text-red-500">Delete</button></div>)}
+      </div>}
+    </div>)
+}
+
 /* ───────────── Payoff plan ───────────── */
-function PlanTab({ S, S2, L, plan, fc, quarters, what, setWhat, saveSettings }: any) {
+function PlanTab({ S, S2, L, plan, fc, quarters, what, setWhat, saveSettings, d, reload, setFlash }: any) {
   const [budget, setBudget] = useState(String(S2.weekly_budget))
   const [strategy, setStrategy] = useState(S2.strategy)
   const order = rankLiabilities(L, S2.strategy)
@@ -437,8 +731,12 @@ function PlanTab({ S, S2, L, plan, fc, quarters, what, setWhat, saveSettings }: 
   }
   return (
     <div className="space-y-4">
+      <BillAlerts {...{ d, L, reload, setFlash }} />
+      <PayToday {...{ S, d, L, reload, setFlash }} />
+      <PriorityLists {...{ d, L, reload, setFlash }} />
       <div className={card + ' p-4 flex flex-wrap items-end gap-3'}>
-        <F label="What if we pay this much a week?"><input className={inp + ' w-40'} value={budget} onChange={e => setBudget(e.target.value)} /></F>
+        <p className="w-full font-bold text-[#1A1D2E] -mb-1">Long-range plan (the 13-week table and payoff dates below)</p>
+        <F label="Weekly amount toward debt"><input className={inp + ' w-40'} value={budget} onChange={e => setBudget(e.target.value)} /></F>
         <F label="In this order"><select className={inp + ' w-80'} value={strategy} onChange={e => setStrategy(e.target.value)}>{Object.entries(STRATS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></F>
         <button onClick={() => setWhat({ budget: Number(budget.replace(/[$,]/g, '')) || 0, strategy })} className="h-10 px-4 rounded-lg text-white text-sm font-bold" style={{ background: '#579bfc' }}>Run what-if</button>
         {what && <><button onClick={() => setWhat(null)} className="h-10 px-3 rounded-lg border border-[#E4E6EE] text-sm">Back to saved plan</button>
