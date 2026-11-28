@@ -780,6 +780,18 @@ function PayoffOrder({ S2, L, plan, d, reload, setFlash, save, del }: any) {
   const [edit, setEdit] = useState<any>(null)
   const [busy, setBusy] = useState(false)
   const [payDraft, setPayDraft] = useState<Record<string, string>>({})
+  const [balDraft, setBalDraft] = useState<Record<string, string>>({})
+  async function saveBal(l: Liability) {
+    const raw = balDraft[l.id]; if (raw == null) return
+    const v = Number(String(raw).replace(/[$,\s]/g, ''))
+    if (!raw.trim() || !isFinite(v) || v < 0) { const b2 = { ...balDraft }; delete b2[l.id]; setBalDraft(b2); return }
+    const nb = Math.round(v * 100) / 100
+    if (Math.abs(nb - n(l.balance)) < 0.005) { const b2 = { ...balDraft }; delete b2[l.id]; setBalDraft(b2); return }
+    const row: any = { id: l.id, balance: nb, status: nb <= 0.005 ? 'paid' : 'open' }
+    if (n(l.negotiated_amount) > 0 && n(l.negotiated_amount) >= nb) row.negotiated_amount = null // settlement no longer below the balance
+    const ok = await save('liability', row, `✓ ${l.name}: balance ${money(n(l.balance), 2)} → ${money(nb, 2)}.`)
+    if (ok) { const b2 = { ...balDraft }; delete b2[l.id]; setBalDraft(b2) }
+  }
   const rows: Liability[] = ids ? ids.map(id => order.find(l => l.id === id)!).filter(Boolean) : order
   const move = (i: number, to: number) => { const cur = rows.map(l => l.id); if (to < 0 || to >= cur.length) return; const [x] = cur.splice(i, 1); cur.splice(to, 0, x); setIds(cur) }
   const setPos = (i: number, v: string) => { const k = Math.round(Number(v)); if (k >= 1 && k <= rows.length && k - 1 !== i) move(i, k - 1) }
@@ -811,14 +823,15 @@ function PayoffOrder({ S2, L, plan, d, reload, setFlash, save, del }: any) {
         {!ids && hasManual && <button onClick={resetOrder} disabled={busy} className="h-8 px-3 rounded-lg border border-[#E4E6EE] text-xs">Reset to automatic order</button>}
         <button onClick={() => setEdit({ kind: 'ap', name: '', balance: '', apr: 0, critical: false })} className="h-8 px-3 rounded-lg text-white text-xs font-bold" style={{ background: G }}>+ Add</button>
       </div>
-      <p className="text-[11px] text-gray-500 px-4 mt-1">Move rows with ▲ ▼ or type a new position, then save the order. Type a lower amount under Pay to record an agreed settlement (blank pays the full balance). Click a name to edit everything else.</p>
+      <p className="text-[11px] text-gray-500 px-4 mt-1">Move rows with ▲ ▼ or type a new position, then save the order. Change a balance by typing over it. Type a lower amount under Pay to record an agreed settlement (blank pays the full balance). Click a name to edit everything else.</p>
       <table className="w-full min-w-[900px] mt-2"><thead><tr><th className={th + ' text-left'}>#</th><th className={th} /><th className={th + ' text-left'}>Name</th><th className={th + ' text-right'}>Balance</th><th className={th + ' text-right'}>Pay (settle for)</th><th className={th + ' text-right'}>Paid off</th><th className={th + ' text-right'}>Interest</th><th className={th + ' text-left'}>Why here</th></tr></thead>
         <tbody>{rows.map((l: Liability, i: number) => { const p = plan.payoff[l.id]; return (
           <tr key={l.id}>
             <td className={td}><input className="h-7 w-11 text-center border border-[#E4E6EE] rounded-md text-[12px]" defaultValue={i + 1} key={l.id + ':' + i} onBlur={e => setPos(i, e.target.value)} onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} /></td>
             <td className={td + ' whitespace-nowrap'}><button onClick={() => move(i, i - 1)} disabled={i === 0} className="px-1 text-gray-500 disabled:opacity-20">▲</button><button onClick={() => move(i, i + 1)} disabled={i === rows.length - 1} className="px-1 text-gray-500 disabled:opacity-20">▼</button><button onClick={() => move(i, 0)} disabled={i === 0} title="Move to the top" className="px-1 text-gray-400 text-[11px] disabled:opacity-20">⤒</button></td>
             <td className={td}><button onClick={() => setEdit({ ...l })} className="text-left"><b className="text-[#1A1D2E] hover:underline">{l.name}</b></button> <span className="text-[11px] text-gray-400">{kindLabel[l.kind]}</span>{l.critical && <span className="ml-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-red-50 text-red-600">CRITICAL</span>}</td>
-            <td className={td + ' text-right'}>{money(l.balance)}</td>
+            <td className={td + ' text-right'}><input className="h-8 w-32 text-right border border-[#E4E6EE] rounded-md px-2 text-[13px]" value={balDraft[l.id] ?? n(l.balance).toFixed(2)}
+              onChange={e => setBalDraft({ ...balDraft, [l.id]: e.target.value })} onBlur={() => saveBal(l)} onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} /></td>
             <td className={td + ' text-right'}><input className="h-8 w-28 text-right border border-[#E4E6EE] rounded-md px-2 text-[13px] font-semibold" value={payDraft[l.id] ?? (n(l.negotiated_amount) > 0 && n(l.negotiated_amount) < n(l.balance) ? String(n(l.negotiated_amount)) : '')} placeholder={money(l.balance)}
               onChange={e => setPayDraft({ ...payDraft, [l.id]: e.target.value })} onBlur={() => savePay(l)} onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} /></td>
             <td className={td + ' text-right'}>{ids ? <span className="text-gray-400">save to update</span> : p?.date ? fmtDate(p.date) : 'after 10 yrs'}</td><td className={td + ' text-right'}>{p?.interest ? money(p.interest) : '—'}</td>
