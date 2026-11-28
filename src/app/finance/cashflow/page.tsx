@@ -24,7 +24,7 @@ const card = 'bg-white rounded-2xl border border-[#ECEEF3] shadow-sm'
 const inp = 'h-10 border border-[#E4E6EE] rounded-lg px-3 text-sm w-full bg-white'
 const th = 'px-3 py-2 text-[11px] font-semibold uppercase tracking-wide text-gray-500 whitespace-nowrap'
 const td = 'px-3 py-2 text-[13px] border-t border-[#F0F2F6] align-top'
-type Tab = 'overview' | 'liabilities' | 'plan' | 'cash' | 'advisor' | 'funding' | 'activity'
+type Tab = 'overview' | 'plan' | 'cash' | 'advisor' | 'funding' | 'activity'
 const STRATS: Record<string, string> = {
   smart: 'Smart (critical suppliers, settlements, interest, oldest bills; loans last)',
   avalanche: 'Highest interest first', snowball: 'Smallest balance first', aging: 'Oldest vendor bills first', custom: 'My priority numbers only',
@@ -195,7 +195,7 @@ function Board({ d, reload, tab, setTab, flash, setFlash, lock }: { d: any; relo
     payments_recent: d.payments.slice(0, 30).map((p: any) => ({ date: p.paid_on, amount: p.amount, to: L.find(l => l.id === p.liability_id)?.name, voided: !!p.voided_at })),
   })
 
-  const TABS: [Tab, string][] = [['overview', 'Overview'], ['liabilities', `Liabilities (${open.length})`], ['plan', 'Payoff plan'], ['cash', 'Cash flow inputs'], ['advisor', 'AI advisor'], ['funding', 'Funding & grants'], ['activity', 'Activity']]
+  const TABS: [Tab, string][] = [['overview', 'Overview'], ['plan', 'Payoff plan'], ['cash', 'Cash flow inputs'], ['advisor', 'AI advisor'], ['funding', 'Funding & grants'], ['activity', 'Activity']]
   return (
     <div className="max-w-[1400px] mx-auto pb-16">
       <div className="flex flex-wrap items-end gap-3 mb-4">
@@ -214,7 +214,6 @@ function Board({ d, reload, tab, setTab, flash, setFlash, lock }: { d: any; relo
 
       {tab === 'overview' && (d.scheduled || []).length > 0 && <div className="mb-4"><BillAlerts {...{ d, L, reload, setFlash }} /></div>}
       {tab === 'overview' && <Overview {...{ S, totals, fc, plan, free13, paidQ, qNow, quarters, open, saveSettings, setTab }} />}
-      {tab === 'liabilities' && <Liabilities {...{ L, plan, save, del, reload, setFlash, payments: d.payments }} />}
       {tab === 'plan' && <PlanTab {...{ S, S2, L, plan, d, reload, setFlash, save, del }} />}
       {tab === 'cash' && <CashInputs {...{ E, I, erp, fc, save, del, S }} />}
       {tab === 'advisor' && <Advisor kind="plan" runs={d.ai.filter((r: any) => r.kind === 'plan')} snapshot={snapshot} reload={reload} />}
@@ -311,55 +310,6 @@ function Overview({ S, totals, fc, plan, free13, paidQ, qNow, quarters, open, sa
 }
 
 /* ───────────── Liabilities ───────────── */
-function Liabilities({ L, plan, save, del, reload, setFlash, payments }: any) {
-  const [q, setQ] = useState('')
-  const [kind, setKind] = useState('all')
-  const [calc, setCalc] = useState('1000')
-  const [edit, setEdit] = useState<any>(null)
-  const [pay, setPay] = useState<Liability | null>(null)
-  const [sort, setSort] = useState<'balance' | 'name' | 'over90' | 'payoff'>('balance')
-  const per = Number(String(calc).replace(/[$,]/g, '')) || 0
-  const rows = (L as Liability[]).filter(l => (kind === 'all' || l.kind === kind) && (!q || l.name.toLowerCase().includes(q.toLowerCase())))
-    .sort((a, b) => sort === 'name' ? a.name.localeCompare(b.name) : sort === 'over90' ? over90(b) - over90(a) : sort === 'payoff' ? ((plan.payoff[a.id]?.week ?? 1e9) - (plan.payoff[b.id]?.week ?? 1e9)) : b.balance - a.balance)
-  const sum = rows.filter(isOpen).reduce((t, l) => t + l.balance, 0)
-  return (
-    <div className="space-y-3">
-      <div className={card + ' p-3 flex flex-wrap items-center gap-2'}>
-        <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search…" className={inp + ' max-w-[220px]'} />
-        <select value={kind} onChange={e => setKind(e.target.value)} className={inp + ' max-w-[170px]'}><option value="all">All types</option>{Object.entries(kindLabel).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
-        <select value={sort} onChange={e => setSort(e.target.value as any)} className={inp + ' max-w-[190px]'}><option value="balance">Largest first</option><option value="over90">Most over 90 days</option><option value="payoff">Plan payoff date</option><option value="name">Name</option></select>
-        <span className="text-xs text-gray-500 ml-2">Payoff calculator: pay</span><input value={calc} onChange={e => setCalc(e.target.value)} className={inp + ' max-w-[110px]'} /><span className="text-xs text-gray-500">per week on each</span>
-        <span className="ml-auto text-sm font-bold">{rows.length} · {money(sum)}</span>
-        <button onClick={() => setEdit({ kind: 'ap', name: '', balance: '', apr: 0, critical: false })} className="h-10 px-4 rounded-lg text-white text-sm font-bold" style={{ background: G }}>+ Add</button>
-      </div>
-      <div className={card + ' overflow-x-auto'}>
-        <table className="w-full min-w-[1150px]">
-          <thead><tr className="bg-[#FBFCFE]"><th className={th + ' text-left'}>Name</th><th className={th + ' text-left'}>Type</th><th className={th + ' text-right'}>Balance</th><th className={th + ' text-right'}>Over 90</th><th className={th + ' text-right'}>APR</th><th className={th + ' text-right'}>Min pay</th><th className={th + ' text-right'}>Settle at</th><th className={th + ' text-right'}>At {money(per)}/wk</th><th className={th + ' text-right'}>Plan pays off</th><th className={th}></th></tr></thead>
-          <tbody>{rows.map(l => {
-            const c = payoffWeeks(target(l), l.apr, per)
-            const p = plan.payoff[l.id]
-            return (
-              <tr key={l.id} className={l.status === 'paid' ? 'opacity-50' : ''}>
-                <td className={td}><button onClick={() => setEdit({ ...l })} className="text-left"><b className="text-[#1A1D2E] hover:underline">{l.name}</b>{l.critical && <span className="ml-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-red-50 text-red-600">CRITICAL</span>}{l.priority != null && <span className="ml-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-50 text-blue-700">#{l.priority}</span>}
-                  <span className="block text-[10px] text-gray-400">{l.account_code ? l.account_code + ' · ' : ''}{l.notes || l.source || ''}</span></button></td>
-                <td className={td + ' text-[12px] text-gray-600'}>{kindLabel[l.kind]}</td>
-                <td className={td + ' text-right font-bold'}>{money(l.balance, 2)}</td>
-                <td className={td + ' text-right ' + (over90(l) > 0 ? 'text-red-600' : 'text-gray-300')}>{over90(l) ? money(over90(l)) : '—'}</td>
-                <td className={td + ' text-right'}>{l.apr ? l.apr + '%' : <span className="text-gray-300">0%</span>}</td>
-                <td className={td + ' text-right'}>{l.min_payment ? `${money(l.min_payment)}/${(l.min_frequency || 'monthly').replace('ly', '')}` : <span className="text-gray-300">—</span>}</td>
-                <td className={td + ' text-right'}>{n(l.negotiated_amount) > 0 ? <span className="text-emerald-700 font-semibold">{money(l.negotiated_amount)}</span> : <span className="text-gray-300">—</span>}</td>
-                <td className={td + ' text-right text-[12px]'}>{!isOpen(l) ? '✓ paid' : c.never ? <span className="text-red-600">never (interest)</span> : `${c.weeks} wks · ${fmtDate(addDays(monday(new Date()), c.weeks * 7))}`}</td>
-                <td className={td + ' text-right text-[12px]'}>{p?.date ? fmtDate(p.date) : isOpen(l) ? <span className="text-gray-400">after 10 yrs</span> : '—'}</td>
-                <td className={td + ' text-right whitespace-nowrap'}>{isOpen(l) && <button onClick={() => setPay(l)} className="h-8 px-3 rounded-lg text-xs font-bold text-white" style={{ background: G }}>Pay</button>}</td>
-              </tr>)
-          })}</tbody>
-        </table>
-      </div>
-      {edit && <EditLiability row={edit} onClose={() => setEdit(null)} save={save} del={del} payments={payments.filter((p: any) => p.liability_id === edit.id)} />}
-      {pay && <PayModal l={pay} onClose={() => setPay(null)} done={(m: string) => { setPay(null); setFlash(m); reload() }} />}
-    </div>)
-}
-
 function EditLiability({ row, onClose, save, del, payments }: any) {
   const [r, setR] = useState<any>({ ...row })
   const set = (k: string, v: any) => setR((x: any) => ({ ...x, [k]: v }))
@@ -631,7 +581,7 @@ function PayToday({ S, d, L, reload, setFlash }: any) {
       {!lists.length && <p className="text-[12px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">No priority list uploaded yet, so this uses the plan order. Upload next week&apos;s list below.</p>}
       {list && list.week_of !== ymd(wkStart) && <p className="text-[12px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">There is no list for this week yet; using the list for the week of {fmtDate(list.week_of)}.</p>}
       {total > 0 && keep < S.min_reserve && <p className="text-[12px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">You are keeping {money(keep)}, below the {money(S.min_reserve)} minimum reserve set on the Overview tab.</p>}
-      {res.unmatched.length > 0 && <p className="text-[12px] text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">Not on this board, skipped: {res.unmatched.map(r => `#${r.rank} ${r.name}`).join(', ')}. Match them in the list below or add them on the Liabilities tab.</p>}
+      {res.unmatched.length > 0 && <p className="text-[12px] text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">Not on this board, skipped: {res.unmatched.map(r => `#${r.rank} ${r.name}`).join(', ')}. Match them in the list below or add them with + Add under Payoff order and dates.</p>}
       {total > 0 && (
         <div className="overflow-x-auto">
           <div className="flex flex-wrap items-center gap-2 mb-2">
@@ -781,6 +731,7 @@ function PayoffOrder({ S2, L, plan, d, reload, setFlash, save, del }: any) {
   const [busy, setBusy] = useState(false)
   const [payDraft, setPayDraft] = useState<Record<string, string>>({})
   const [balDraft, setBalDraft] = useState<Record<string, string>>({})
+  const [payFor, setPayFor] = useState<Liability | null>(null)
   async function saveBal(l: Liability) {
     const raw = balDraft[l.id]; if (raw == null) return
     const v = Number(String(raw).replace(/[$,\s]/g, ''))
@@ -829,13 +780,14 @@ function PayoffOrder({ S2, L, plan, d, reload, setFlash, save, del }: any) {
           <tr key={l.id}>
             <td className={td}><input className="h-7 w-11 text-center border border-[#E4E6EE] rounded-md text-[12px]" defaultValue={i + 1} key={l.id + ':' + i} onBlur={e => setPos(i, e.target.value)} onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} /></td>
             <td className={td + ' whitespace-nowrap'}><button onClick={() => move(i, i - 1)} disabled={i === 0} className="px-1 text-gray-500 disabled:opacity-20">▲</button><button onClick={() => move(i, i + 1)} disabled={i === rows.length - 1} className="px-1 text-gray-500 disabled:opacity-20">▼</button><button onClick={() => move(i, 0)} disabled={i === 0} title="Move to the top" className="px-1 text-gray-400 text-[11px] disabled:opacity-20">⤒</button></td>
-            <td className={td}><button onClick={() => setEdit({ ...l })} className="text-left"><b className="text-[#1A1D2E] hover:underline">{l.name}</b></button> <span className="text-[11px] text-gray-400">{kindLabel[l.kind]}</span>{l.critical && <span className="ml-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-red-50 text-red-600">CRITICAL</span>}</td>
+            <td className={td}><button onClick={() => setEdit({ ...l })} className="text-left"><b className="text-[#1A1D2E] hover:underline">{l.name}</b></button> <span className="text-[11px] text-gray-400">{kindLabel[l.kind]}</span>{l.critical && <span className="ml-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-red-50 text-red-600">CRITICAL</span>}<button onClick={() => setPayFor(l)} className="ml-2 text-[11px] font-semibold text-[#0071ce]">Record payment</button></td>
             <td className={td + ' text-right'}><input className="h-8 w-32 text-right border border-[#E4E6EE] rounded-md px-2 text-[13px]" value={balDraft[l.id] ?? n(l.balance).toFixed(2)}
               onChange={e => setBalDraft({ ...balDraft, [l.id]: e.target.value })} onBlur={() => saveBal(l)} onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} /></td>
             <td className={td + ' text-right'}><input className="h-8 w-28 text-right border border-[#E4E6EE] rounded-md px-2 text-[13px] font-semibold" value={payDraft[l.id] ?? (n(l.negotiated_amount) > 0 && n(l.negotiated_amount) < n(l.balance) ? String(n(l.negotiated_amount)) : '')} placeholder={money(l.balance)}
               onChange={e => setPayDraft({ ...payDraft, [l.id]: e.target.value })} onBlur={() => savePay(l)} onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} /></td>
             <td className={td + ' text-right'}>{ids ? <span className="text-gray-400">save to update</span> : p?.date ? fmtDate(p.date) : 'after 10 yrs'}</td><td className={td + ' text-right'}>{p?.interest ? money(p.interest) : '—'}</td>
             <td className={td + ' text-[12px] text-gray-500'}>{[l.priority != null && `your order #${l.priority}`, l.critical && 'critical supplier', n(l.negotiated_amount) > 0 && n(l.negotiated_amount) < n(l.balance) && `settle for ${money(l.negotiated_amount)} (saves ${money(l.balance - n(l.negotiated_amount))})`, l.apr > 0 && `${l.apr}% interest`, over90(l) > 0 && `${money(over90(l))} over 90 days`].filter(Boolean).join(' · ') || '—'}</td></tr>) })}</tbody></table>
+      {payFor && <PayModal l={payFor} onClose={() => setPayFor(null)} done={(m: string) => { setPayFor(null); setFlash(m); reload() }} />}
       {edit && <EditLiability row={edit} onClose={() => setEdit(null)} save={async (t: string, r: any, m?: string) => { const ok = await save(t, r, m); if (ok) setEdit(null); return ok }} del={del} payments={(d.payments || []).filter((p: any) => p.liability_id === edit.id)} />}
     </div>)
 }
