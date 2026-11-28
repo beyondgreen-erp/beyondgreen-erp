@@ -535,6 +535,7 @@ function PayToday({ S, d, L, reload, setFlash }: any) {
   const [fillRest, setFillRest] = useState(true)
   const [strategy, setStrategy] = useState(S.strategy)
   const [edit, setEdit] = useState<Record<string, string>>({})
+  const [picked, setPicked] = useState<PayLine[] | null>(null) // set once the user chooses who to pay
   const [billsFirst, setBillsFirst] = useState(true)
   const sunday = ymd(addDays(monday(new Date()), 6))
   const billsDue = useMemo(() => occurrences(d.scheduled || [], d.scheduledPayments || []).filter(o => o.remaining > 0.005 && o.due <= sunday), [d]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -550,26 +551,59 @@ function PayToday({ S, d, L, reload, setFlash }: any) {
   }, [d]) // eslint-disable-line react-hooks/exhaustive-deps
   const res = useMemo(() => allocateToday(pool, L, { list: list ? list.rows : null, strategy, minsFirst, fillRest, paidThisWeek, scheduledDue: billsFirst ? billsDue : [] }), [pool, listId, strategy, minsFirst, fillRest, billsFirst, d]) // eslint-disable-line react-hooks/exhaustive-deps
   const amt = (x: PayLine) => edit[x.id] != null ? num$(edit[x.id]) : x.amount
-  const payTotal = res.lines.reduce((t, x) => t + amt(x), 0)
+  const rows: PayLine[] = picked ?? res.lines
+  const payTotal = rows.reduce((t, x) => t + amt(x), 0)
+  const openL = (L as Liability[]).filter(isOpen).sort((a, b) => a.name.localeCompare(b.name))
+  const capOf = (x: PayLine) => { const l = (L as Liability[]).find(z => z.id === (x.liabilityId || x.id)); return x.scheduledId ? x.before : l ? target(l) : x.before }
+  const toManual = () => picked ?? rows.map(x => ({ ...x, amount: amt(x) }))
+  const addParty = (id: string) => {
+    const l = (L as Liability[]).find(z => z.id === id); if (!l) return
+    const base = toManual(); if (base.some(x => x.id === id)) return
+    setPicked([...base, { id: l.id, name: l.name, amount: 0, before: n(l.balance), after: n(l.balance), reasons: ['your pick'] }])
+    setEdit({ ...Object.fromEntries(base.map(x => [x.id, (edit[x.id] ?? x.amount.toFixed(2))])), [l.id]: '0.00' })
+  }
+  const removeParty = (id: string) => { setPicked(toManual().filter(x => x.id !== id)); const e2 = { ...edit }; delete e2[id]; setEdit(e2) }
+  /** Split what is left after the monthly bills across everyone in the table: evenly, or in proportion to what each is owed. */
+  const spread = (how: 'even' | 'balance') => {
+    const base = toManual(); setPicked(base)
+    const fixed = base.filter(x => x.scheduledId), free = base.filter(x => !x.scheduledId)
+    let left = Math.max(0, Math.round((pool - fixed.reduce((t, x) => t + amt(x), 0)) * 100) / 100)
+    const out: Record<string, number> = Object.fromEntries(free.map(x => [x.id, 0]))
+    let act = free.filter(x => capOf(x) > 0.005)
+    while (left >= 0.01 && act.length) {
+      const w = (x: PayLine) => how === 'even' ? 1 : Math.max(1, capOf(x))
+      const ws = act.reduce((t, x) => t + w(x), 0); let used = 0; const next: PayLine[] = []
+      for (const x of act) {
+        const share = Math.floor(left * w(x) / ws * 100) / 100
+        const give = Math.min(share, Math.round((capOf(x) - out[x.id]) * 100) / 100)
+        out[x.id] = Math.round((out[x.id] + give) * 100) / 100; used += give
+        if (capOf(x) - out[x.id] > 0.005) next.push(x)
+      }
+      if (used < 0.01) { if (act[0]) out[act[0].id] = Math.round((out[act[0].id] + Math.min(left, capOf(act[0]) - out[act[0].id])) * 100) / 100; break }
+      left = Math.round((left - used) * 100) / 100; act = next
+    }
+    setEdit({ ...Object.fromEntries(fixed.map(x => [x.id, amt(x).toFixed(2)])), ...Object.fromEntries(free.map(x => [x.id, out[x.id].toFixed(2)])) })
+  }
+  const unallocated = Math.round((pool - payTotal) * 100) / 100
   const leftOver = total - keep - payTotal
   const csv = () => {
     const lines = [['Pay to', 'Amount', 'Balance now', 'Balance after', 'Why'].join(',')]
-    for (const x of res.lines) lines.push(['"' + x.name.replace(/"/g, '""') + '"', amt(x).toFixed(2), x.before.toFixed(2), (x.before - amt(x)).toFixed(2), '"' + x.reasons.join('; ') + '"'].join(','))
+    for (const x of rows) lines.push(['"' + x.name.replace(/"/g, '""') + '"', amt(x).toFixed(2), x.before.toFixed(2), (x.before - amt(x)).toFixed(2), '"' + x.reasons.join('; ') + '"'].join(','))
     lines.push(['"Kept for working capital"', keep.toFixed(2), '', '', ''].join(','))
     const blob = new Blob([lines.join('\n')], { type: 'text/csv' }); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `pay-today-${ymd(new Date())}.csv`; a.click()
   }
   async function recordAll() {
-    const rows = res.lines.filter(x => amt(x) > 0)
-    if (!rows.length) return
-    if (!window.confirm(`Record ${rows.length} payments totaling ${money(payTotal, 2)} on this board as paid today?\n\nThis only updates the balances here. Send the money in the bank and record it in QuickBooks yourself.`)) return
+    const toPay = rows.filter(x => amt(x) > 0)
+    if (!toPay.length) return
+    if (!window.confirm(`Record ${toPay.length} payments totaling ${money(payTotal, 2)} on this board as paid today?\n\nThis only updates the balances here. Send the money in the bank and record it in QuickBooks yourself.`)) return
     setBusy(true); let ok = 0; const errs: string[] = []
-    for (const x of rows) {
+    for (const x of toPay) {
       const r = x.scheduledId ? await api('scheduled-pay', { scheduled_id: x.scheduledId, due_date: x.due, amount: amt(x), paid_on: ymd(new Date()), method: 'ACH', note: 'Pay today plan' })
         : await api('payment', { liability_id: x.id, amount: amt(x), paid_on: ymd(new Date()), method: 'ACH', note: `Pay today plan${list ? ` · list week of ${list.week_of}` : ''}` })
       if (r.ok) ok++; else errs.push(`${x.name}: ${r.error}`)
     }
-    setBusy(false); setEdit({})
-    setFlash(errs.length ? `⚠ Recorded ${ok} of ${rows.length}. ${errs.join(' · ')}` : `✓ Recorded ${ok} payments totaling ${money(payTotal, 2)}.`); reload()
+    setBusy(false); setEdit({}); setPicked(null)
+    setFlash(errs.length ? `⚠ Recorded ${ok} of ${toPay.length}. ${errs.join(' · ')}` : `✓ Recorded ${ok} payments totaling ${money(payTotal, 2)}.`); reload()
   }
   return (
     <div className={card + ' p-4 space-y-3'}>
@@ -600,18 +634,28 @@ function PayToday({ S, d, L, reload, setFlash }: any) {
       {res.unmatched.length > 0 && <p className="text-[12px] text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">Not on this board, skipped: {res.unmatched.map(r => `#${r.rank} ${r.name}`).join(', ')}. Match them in the list below or add them on the Liabilities tab.</p>}
       {total > 0 && (
         <div className="overflow-x-auto">
+          <div className="flex flex-wrap items-center gap-2 mb-2">
+            <select className="h-9 border border-[#E4E6EE] rounded-lg px-2 text-sm w-72" value="" onChange={e => { if (e.target.value) addParty(e.target.value) }}>
+              <option value="">+ Add someone to pay…</option>
+              {openL.filter(l => !rows.some(x => x.id === l.id)).map(l => <option key={l.id} value={l.id}>{l.name} ({short$(l.balance)})</option>)}
+            </select>
+            <button onClick={() => spread('even')} disabled={!rows.some(x => !x.scheduledId)} className="h-9 px-3 rounded-lg border border-[#E4E6EE] text-sm disabled:opacity-40">Split evenly</button>
+            <button onClick={() => spread('balance')} disabled={!rows.some(x => !x.scheduledId)} className="h-9 px-3 rounded-lg border border-[#E4E6EE] text-sm disabled:opacity-40">Split by balance owed</button>
+            {(picked || Object.keys(edit).length > 0) && <button onClick={() => { setPicked(null); setEdit({}) }} className="h-9 px-3 rounded-lg border border-[#E4E6EE] text-sm">Back to suggestion</button>}
+            <span className={`ml-auto text-sm font-bold px-3 py-1.5 rounded-lg ${Math.abs(unallocated) < 0.01 ? 'bg-emerald-50 text-emerald-800' : unallocated > 0 ? 'bg-[#EEF4FF] text-[#1f4fa3]' : 'bg-red-50 text-red-700'}`}>{Math.abs(unallocated) < 0.01 ? 'All of the payout is allocated' : unallocated > 0 ? `Left to allocate: ${money(unallocated, 2)}` : `Over the payout by ${money(-unallocated, 2)}`}</span>
+          </div>
+          <p className="text-[11px] text-gray-500 mb-1">Pick who gets paid and type each amount, or use a split button to spread the payout across everyone in the table (monthly bills keep their amount). Remove anyone with ✕.</p>
           <table className="w-full min-w-[720px]"><thead><tr><th className={th + ' text-left'}>#</th><th className={th + ' text-left'}>Pay to</th><th className={th + ' text-right'}>Amount</th><th className={th + ' text-right'}>Balance now</th><th className={th + ' text-right'}>After</th><th className={th + ' text-left'}>Why</th></tr></thead>
             <tbody>
-              {res.lines.map((x, i) => <tr key={x.id}><td className={td + ' text-gray-400'}>{i + 1}</td><td className={td}><b>{x.name}</b></td>
+              {rows.map((x, i) => <tr key={x.id}><td className={td + ' text-gray-400'}>{i + 1}</td><td className={td}><b>{x.name}</b></td>
                 <td className={td + ' text-right'}><input className="h-8 w-28 text-right border border-[#E4E6EE] rounded-md px-2 text-[13px] font-bold" value={edit[x.id] ?? x.amount.toFixed(2)} onChange={e => setEdit({ ...edit, [x.id]: e.target.value })} /></td>
                 <td className={td + ' text-right'}>{money(x.before, 2)}</td><td className={td + ' text-right ' + (x.before - amt(x) <= 0.5 ? 'text-emerald-700 font-semibold' : '')}>{x.before - amt(x) <= 0.5 ? 'paid off' : money(x.before - amt(x), 2)}</td>
-                <td className={td + ' text-[12px] text-gray-500'}>{x.reasons.join(' · ')}</td></tr>)}
-              {!res.lines.length && <tr><td className={td + ' text-gray-400'} colSpan={6}>Nothing to pay with these settings.</td></tr>}
+                <td className={td + ' text-[12px] text-gray-500'}>{x.reasons.join(' · ')}<button onClick={() => removeParty(x.id)} title="Remove from today's payments" className="ml-2 text-red-400 hover:text-red-600">✕</button></td></tr>)}
+              {!rows.length && <tr><td className={td + ' text-gray-400'} colSpan={6}>Nothing to pay with these settings.</td></tr>}
               <tr><td className={td} /><td className={td + ' font-bold'}>Total to pay</td><td className={td + ' text-right font-extrabold'}>{money(payTotal, 2)}</td><td className={td} colSpan={3}><span className="text-[12px] text-gray-500">Keep {money(keep, 2)} for working capital{Math.abs(leftOver) >= 0.01 ? ` · ${leftOver > 0 ? `${money(leftOver, 2)} not allocated (stays in working capital)` : `${money(-leftOver, 2)} over the payout amount`}` : ''}</span></td></tr>
             </tbody></table>
           <div className="flex gap-2 mt-3">
             <button onClick={csv} className="h-9 px-3 rounded-lg border border-[#E4E6EE] text-sm">⬇ Pay list (CSV)</button>
-            {Object.keys(edit).length > 0 && <button onClick={() => setEdit({})} className="h-9 px-3 rounded-lg border border-[#E4E6EE] text-sm">Reset amounts</button>}
             <button onClick={recordAll} disabled={busy || payTotal <= 0} className="ml-auto h-9 px-4 rounded-lg text-white text-sm font-bold disabled:opacity-40" style={{ background: G }}>{busy ? 'Recording…' : 'Mark these as paid'}</button>
           </div>
           <p className="text-[11px] text-gray-400 mt-1">Mark these as paid only after the payments go out. It lowers the balances on this board; it does not send money.</p>
