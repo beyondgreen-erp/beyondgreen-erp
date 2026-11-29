@@ -75,7 +75,7 @@ export async function GET(req: NextRequest) {
   const staff = await staffEmail()
   if (!staff && !isCron(req)) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
   console.log('[shopify-custom-bags] run start', staff || 'cron', 'shopify connected:', shopOn())
-  if (!shopOn()) return NextResponse.json({ error: 'Shopify is not connected (SHOPIFY_STORE_DOMAIN / SHOPIFY_ADMIN_TOKEN missing)' }, { status: 500 })
+  if (!shopOn()) return NextResponse.json({ error: 'Shopify is not connected (SHOPIFY_CLIENT_ID / SHOPIFY_CLIENT_SECRET missing)' }, { status: 500 })
   const admin = createSupabaseAdminClient()
   const days = Math.min(60, Math.max(1, Number(req.nextUrl.searchParams.get('days')) || 3))
   const since = new Date(Date.now() - days * 864e5).toISOString()

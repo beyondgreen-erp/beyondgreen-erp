@@ -164,7 +164,23 @@ export async function getSettings(): Promise<Record<string, any>> {
   for (const r of (data || []) as any[]) o[r.key] = r.value
   return o
 }
-export const shopOn = () => !!(process.env.SHOPIFY_STORE_DOMAIN && process.env.SHOPIFY_ADMIN_TOKEN)
+const SHOP_DOMAIN = () => process.env.SHOPIFY_STORE_DOMAIN || 'biodogradable-pet-waste-bags.myshopify.com'
+// Either a legacy Admin API token, or a Dev Dashboard app's Client ID + secret (client credentials grant).
+export const shopOn = () => !!(process.env.SHOPIFY_ADMIN_TOKEN || (process.env.SHOPIFY_CLIENT_ID && process.env.SHOPIFY_CLIENT_SECRET))
+let shopTok: { t: string; exp: number } | null = null
+async function shopToken(): Promise<string> {
+  if (process.env.SHOPIFY_ADMIN_TOKEN) return process.env.SHOPIFY_ADMIN_TOKEN
+  if (shopTok && shopTok.exp > Date.now() + 60_000) return shopTok.t
+  const r = await fetch(`https://${SHOP_DOMAIN()}/admin/oauth/access_token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'client_credentials', client_id: process.env.SHOPIFY_CLIENT_ID || '', client_secret: process.env.SHOPIFY_CLIENT_SECRET || '' }).toString(),
+  })
+  const j: any = await r.json().catch(() => ({}))
+  if (!r.ok || !j.access_token) throw new Error('Shopify token request failed: ' + r.status + ' ' + JSON.stringify(j).slice(0, 200))
+  shopTok = { t: j.access_token, exp: Date.now() + (Number(j.expires_in) || 3600) * 1000 }
+  return shopTok.t
+}
 
 // ── Entitlements: what editable (Pro) files a member may download ──
 export async function proAccess(memberId: string): Promise<{ all: boolean; packs: string[]; templates: string[]; sub: any | null }> {
@@ -192,9 +208,9 @@ export async function creditBalance(memberId: string): Promise<number> {
 // ── Shopify (Admin GraphQL) ──
 export const SHOP_PUBLIC = (process.env.SHOPIFY_PUBLIC_URL || 'https://byndgrn.com').replace(/\/$/, '')
 export async function shopify(query: string, variables: Record<string, any> = {}): Promise<any> {
-  const r = await fetch(`https://${process.env.SHOPIFY_STORE_DOMAIN}/admin/api/2025-01/graphql.json`, {
+  const r = await fetch(`https://${SHOP_DOMAIN()}/admin/api/2026-07/graphql.json`, {
     method: 'POST',
-    headers: { 'X-Shopify-Access-Token': process.env.SHOPIFY_ADMIN_TOKEN || '', 'Content-Type': 'application/json' },
+    headers: { 'X-Shopify-Access-Token': await shopToken(), 'Content-Type': 'application/json' },
     body: JSON.stringify({ query, variables }),
   })
   const j = await r.json()
