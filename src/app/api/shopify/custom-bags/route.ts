@@ -85,7 +85,7 @@ export async function GET(req: NextRequest) {
   const orders: any[] = []
   for (let page = 0; page < 6; page++) {
     let d: any
-    try { d = await shopify(ORDERS_Q, { q: `created_at:>=${since}`, after }) } catch (e: any) { return NextResponse.json({ error: 'Shopify read failed: ' + (e?.message || e) }, { status: 502 }) }
+    try { d = await shopify(ORDERS_Q, { q: `created_at:>=${since}`, after }) } catch (e: any) { console.error('[shopify-custom-bags] read failed', e?.message || e); return NextResponse.json({ error: 'Shopify read failed: ' + (e?.message || e) }, { status: 502 }) }
     orders.push(...d.orders.nodes)
     if (!d.orders.pageInfo.hasNextPage) break
     after = d.orders.pageInfo.endCursor
@@ -174,5 +174,6 @@ export async function GET(req: NextRequest) {
       out.created.push(`${po} -> SO ${(so as any).order_number}`)
     } catch (e: any) { out.problems.push(`${po}: ${e?.message || e}`) }
   }
+  console.log('[shopify-custom-bags]', JSON.stringify(out))
   return NextResponse.json(out)
 }
