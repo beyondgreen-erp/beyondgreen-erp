@@ -4,6 +4,7 @@
 //     quote-accept, quote-changes, book, booking-cancel
 //   Staff (ERP login): staff-approve, staff-link, order-convert, order-decline, booking-confirm
 import { NextRequest, NextResponse } from 'next/server'
+import { scoreSubmission, SPAM_THRESHOLD } from '@/lib/formSpam'
 import { clientStage } from '@/lib/portalStages'
 import {
   admin, accountFromRequest, staffEmail, token, emailClient, notifyTeam, companyOf, esc, button, sendEmail,
@@ -348,6 +349,12 @@ async function websiteForm(req: NextRequest, body: any): Promise<NextResponse> {
   }
   const extra: Record<string, string> = {}
   for (const k of ['phone', 'role', 'volume', 'products', 'location', 'zip', 'linkedin', 'interest', 'timeline', 'branding', 'service', 'item', 'monthly_cases', 'landed_cost']) if (str(body[k])) extra[k] = str(body[k], 300)
+  // Junk filter: store junk for audit, but no lead, no team email and no auto-reply.
+  const spam = await scoreSubmission({ name, email, company, message, phone: str(body.phone, 60) })
+  if (spam.score >= SPAM_THRESHOLD) {
+    await admin.from('website_inquiries').insert({ kind: str(body.kind, 40) || 'contact', topic, name, company: company || null, email, phone: extra.phone || null, message: message || null, details: { ...extra, spam_score: String(spam.score), spam_reasons: spam.reasons.join(', ') }, page: str(body.page, 200) || null, ip: ip || null, status: 'Spam' })
+    return out({ ok: true })
+  }
   // Sales-type inquiries become (or attach to) a Lead on Customer/Leads.
   let customerId: string | null = null
   if (SALES_TOPICS.includes(topic) || body.kind === 'contact') {
