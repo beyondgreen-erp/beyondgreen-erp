@@ -23,8 +23,8 @@ export function tplLink(path: string): string {
   const qs = new URLSearchParams(q || '')
   let base = `${TPL_SITE}${TPL_PAGE}`
   const out = new URLSearchParams()
-  if (parts[0] === 'account') out.set('view', 'account')
-  else if (parts[0] === 'templates' && ['login', 'welcome', 'reset', 'success'].includes(parts[1] || '')) out.set('view', parts[1])
+  if (parts[0] === 'account') out.set('screen', 'account')
+  else if (parts[0] === 'templates' && ['login', 'welcome', 'reset', 'success'].includes(parts[1] || '')) out.set('screen', parts[1])
   else if (parts[0] === 'templates' && parts[1] && parts[2]) out.set('t', `${parts[1]}/${parts[2]}`)
   else if (parts[0] === 'templates' && parts[1]) out.set('c', parts[1])
   else if (parts[0] && parts[0] !== 'templates') base = `${SITE_PUBLIC}/${parts.join('/')}`
