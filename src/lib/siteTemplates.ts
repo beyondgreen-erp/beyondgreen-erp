@@ -11,6 +11,27 @@ export { admin }
 export const PDF_BUCKET = 'site-templates'
 export const THUMB_BUCKET = 'site-template-thumbs'
 export const SITE_PUBLIC = (process.env.SITE_PUBLIC_URL || 'https://beyondgreen-site.vercel.app').replace(/\/$/, '')
+// The template library now lives on the Shopify site (byndgrn.com/pages/die-line-templates).
+// Member links (confirm, reset, receipts) go there so visitors never leave byndgrn.com.
+export const TPL_SITE = (process.env.TEMPLATES_PUBLIC_URL || 'https://byndgrn.com').replace(/\/$/, '')
+export const TPL_PAGE = '/pages/die-line-templates'
+/** Map an internal library path (/templates/..., /account) to its byndgrn.com URL. */
+export function tplLink(path: string): string {
+  const [pq, hash] = String(path || '').split('#')
+  const [p, q] = pq.split('?')
+  const parts = p.split('/').filter(Boolean)
+  const qs = new URLSearchParams(q || '')
+  let base = `${TPL_SITE}${TPL_PAGE}`
+  const out = new URLSearchParams()
+  if (parts[0] === 'account') out.set('view', 'account')
+  else if (parts[0] === 'templates' && ['login', 'welcome', 'reset', 'success'].includes(parts[1] || '')) out.set('view', parts[1])
+  else if (parts[0] === 'templates' && parts[1] && parts[2]) out.set('t', `${parts[1]}/${parts[2]}`)
+  else if (parts[0] === 'templates' && parts[1]) out.set('c', parts[1])
+  else if (parts[0] && parts[0] !== 'templates') base = `${SITE_PUBLIC}/${parts.join('/')}`
+  qs.forEach((v, k) => out.set(k, v))
+  const s = out.toString()
+  return `${base}${s ? `?${s}` : ''}${hash ? `#${hash}` : ''}`
+}
 export const API_PUBLIC = (process.env.SITE_TEMPLATES_API_URL || 'https://byndgrn-portal.vercel.app').replace(/\/$/, '')
 export const SESSION_DAYS = 30
 export const RATE_LIMIT_PER_HOUR = 50
@@ -86,7 +107,7 @@ export async function sendVerifyEmail(m: any, next: string): Promise<boolean> {
 
 export async function sendResetEmail(m: any): Promise<boolean> {
   const t = await makeToken(m.id, 'reset', '/templates', 2)
-  const link = `${SITE_PUBLIC}/templates/reset#t=${encodeURIComponent(t)}`
+  const link = tplLink(`/templates/reset#t=${encodeURIComponent(t)}`)
   return sendEmail({
     to: [m.email],
     subject: 'Reset your beyondGREEN template library password',
@@ -258,11 +279,11 @@ export async function grantPurchase(p: any, info: { order_id?: string; order_nam
   await admin.from('site_print_credits').insert({ member_id: p.member_id, purchase_id: p.id, amount: p.amount, expires_at: new Date(Date.now() + months * 30.44 * 864e5).toISOString(), note: `Print credit from ${p.kind.replace('_', ' ')} purchase` })
   // receipt
   let what = 'All-access Pro'
-  let link = `${SITE_PUBLIC}/account`
+  let link = tplLink('/account')
   if (p.kind === 'single' && p.template_id) {
     const { data: t } = await admin.from('site_templates').select('item, slug, category_slug').eq('id', p.template_id).maybeSingle()
-    if (t) { what = `${(t as any).item} (editable)`; link = `${SITE_PUBLIC}/templates/${(t as any).category_slug}/${(t as any).slug}` }
-  } else if (p.kind === 'pack') { what = `${p.category_slug} category pack (editable)`; link = `${SITE_PUBLIC}/templates/${p.category_slug}` }
+    if (t) { what = `${(t as any).item} (editable)`; link = tplLink(`/templates/${(t as any).category_slug}/${(t as any).slug}`) }
+  } else if (p.kind === 'pack') { what = `${p.category_slug} category pack (editable)`; link = tplLink(`/templates/${p.category_slug}`) }
   else what = p.kind === 'pro_year' ? 'All-access Pro, yearly' : 'All-access Pro, monthly'
   if (p.email) await sendEmail({ to: [p.email], subject: `Your beyondGREEN receipt: ${what}`, html: `<p style="margin:0 0 12px">Thank you for your purchase.</p><p style="margin:0 0 12px"><b>${esc(what)}</b><br>Amount paid: $${Number(p.amount).toFixed(2)}</p><p style="margin:0 0 12px">You also received a <b>$${Number(p.amount).toFixed(2)} print credit</b>, good on a printed order from beyondGREEN for ${months} months.</p>${button(link, 'Download your files')}<p style="margin:0;font-size:13px;color:#6b7280">Downloads are available any time from your account. Questions? Call (866) 364-9466.</p>` })
   const hook = process.env.SITE_SIGNUP_WEBHOOK_URL
