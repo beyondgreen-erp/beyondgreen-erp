@@ -100,6 +100,17 @@ export async function GET(req: NextRequest, { params }: { params: { action: stri
   const company = await companyOf(acct)
   const approved = !!acct.approved_at && !!acct.customer_id
 
+  // Staff preview banner: who is previewing, and every portal account to switch to.
+  if (action === 'preview') {
+    if (!acct.preview_by) return J({ preview: false })
+    const { data: list } = await admin.from('portal_clients').select('id, name, company_name, email, is_active, approved_at, customer_id, last_login_at').order('company_name')
+    return J({
+      preview: true, staff: acct.preview_by, current: acct.id,
+      accounts: ((list || []) as any[]).map(c => ({ id: c.id, company: c.company_name, name: c.name, email: c.email, last_login_at: c.last_login_at,
+        status: c.is_active && c.approved_at && c.customer_id ? 'Active' : c.is_active ? 'Not linked' : 'Inactive' })),
+    })
+  }
+
   if (action === 'account') {
     let customer: any = null
     if (acct.customer_id) {
@@ -435,6 +446,7 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
   // ── Everything else needs a client session ──
   const acct = await accountFromRequest(req)
   if (!acct) return bad('unauthorized', 401)
+  if (acct.preview_by) return bad('Staff preview is read-only. Nothing was saved or sent.', 403)
   const company = await companyOf(acct)
   const approved = !!acct.approved_at && !!acct.customer_id
 
