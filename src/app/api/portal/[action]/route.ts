@@ -3,7 +3,7 @@ import { createClient } from '@supabase/supabase-js'
 import { createServerClient } from '@supabase/ssr'
 import crypto from 'crypto'
 import { clientStage, type StageTone } from '@/lib/portalStages'
-import { finalizeVerification, likeExact } from '@/lib/portalServer'
+import { likeExact } from '@/lib/portalServer'
 
 const STAFF_DOMAINS = ['beyondgreenbiotech.com', 'byndgrn.com']
 
@@ -21,6 +21,7 @@ const PORTAL_URL = process.env.NEXT_PUBLIC_PORTAL_URL || 'https://byndgrn-portal
 const RESEND_API_KEY = process.env.RESEND_API_KEY
 const FROM_EMAIL = process.env.FROM_EMAIL || 'erp@beyondgreenbiotech.com'
 const NOTIFY = 'Rudyp@beyondgreenbiotech.com'
+const CLIENT_REPLY_TO = process.env.PORTAL_REPLY_TO || 'info@byndgrn.com'
 const esc = (v: unknown) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
 // Client-facing statuses that are worth emailing a client about.
@@ -43,8 +44,10 @@ async function clientFromRequest(req: NextRequest): Promise<PortalClient | null>
   const { data: sess } = await admin.from('portal_sessions').select('portal_client_id, expires_at').eq('token', token).maybeSingle()
   if (!sess) return null
   if (new Date((sess as any).expires_at).getTime() < Date.now()) { await admin.from('portal_sessions').delete().eq('token', token); return null }
-  const { data: c } = await admin.from('portal_clients').select('id, customer_id, name, company_name, email, is_active').eq('id', (sess as any).portal_client_id).maybeSingle()
+  const { data: c } = await admin.from('portal_clients').select('id, customer_id, name, company_name, email, is_active, approved_at').eq('id', (sess as any).portal_client_id).maybeSingle()
   if (!c || !(c as any).is_active) return null
+  // Invite-only: approved and linked to an ERP customer, or nothing.
+  if (!(c as any).approved_at || !(c as any).customer_id) return null
   return c as any
 }
 
@@ -67,7 +70,7 @@ async function companyName(client: PortalClient): Promise<string | null> {
   return null
 }
 
-// ── Client-facing team roster (shown in the portal) ──
+// Internal routing only (who receives client messages). Never sent to the client.
 const PORTAL_TEAM: { email: string; name: string; role: string }[] = [
   { email: 'rudyp@beyondgreenbiotech.com', name: 'Rudy P.', role: 'Project Oversight Manager 1' },
   { email: 'manish@beyondgreenbiotech.com', name: 'Manish P.', role: 'Project Manager 1' },
@@ -76,35 +79,6 @@ const PORTAL_TEAM: { email: string; name: string; role: string }[] = [
   { email: 'tiya@beyondgreenbiotech.com', name: 'Tiya P.', role: 'Content Creator' },
 ]
 const TEAM_EMAILS = new Set(PORTAL_TEAM.map(m => m.email.toLowerCase()))
-
-// Build a /api/avatar URL from a player's avatar_config (mirrors the ERP UserAvatar renderer).
-function avatarPathFromConfig(cfg: any): string {
-  cfg = cfg || {}
-  const p = new URLSearchParams()
-  p.set('seed', cfg.seed || 'beyondGREEN')
-  p.set('skinColor', cfg.skinColor || 'edb98a')
-  p.set('top', cfg.top || 'shortFlat')
-  p.set('hairColor', cfg.hairColor || '4a312c')
-  p.set('eyes', cfg.eyes || 'default')
-  p.set('eyebrows', cfg.eyebrows || 'default')
-  p.set('mouth', cfg.mouth || 'smile')
-  p.set('clothing', cfg.clothing || 'shirtCrewNeck')
-  p.set('clothesColor', cfg.clothesColor || '5199e4')
-  if (cfg.clothingGraphic) p.set('clothingGraphic', cfg.clothingGraphic)
-  if (cfg.hatColor) p.set('hatColor', cfg.hatColor)
-  const bg = cfg.backgroundColor || 'b6e3f4'
-  if (cfg.bgGradient) { p.set('backgroundColor', bg + ',' + cfg.bgGradient); p.set('backgroundType', 'gradientLinear') } else p.set('backgroundColor', bg)
-  if (cfg.facialHair) { p.set('facialHair', cfg.facialHair); p.set('facialHairProbability', '100'); p.set('facialHairColor', cfg.facialHairColor || '2c1b18') } else p.set('facialHairProbability', '0')
-  if (cfg.accessories) { p.set('accessories', cfg.accessories); p.set('accessoriesProbability', '100'); p.set('accessoriesColor', cfg.accessoriesColor || '3c4f5c') } else p.set('accessoriesProbability', '0')
-  return `/api/avatar?${p.toString()}`
-}
-
-async function buildTeam(): Promise<any[]> {
-  const { data: profs } = await admin.from('player_profiles').select('user_email, avatar_config').in('user_email', PORTAL_TEAM.map(m => m.email))
-  const cfgByEmail: Record<string, any> = {}
-  for (const p of (profs || []) as any[]) cfgByEmail[String(p.user_email).toLowerCase()] = p.avatar_config
-  return PORTAL_TEAM.map(m => ({ email: m.email, name: m.name, role: m.role, avatar: avatarPathFromConfig(cfgByEmail[m.email.toLowerCase()]) }))
-}
 
 // Verify a record belongs to this portal client; return a display label.
 async function ownsRecord(client: PortalClient, rt: string, rid: string): Promise<{ ok: boolean; label: string | null }> {
@@ -133,14 +107,14 @@ function shell(inner: string): string {
     + `<div style="padding:0 22px 20px"><p style="margin:0;font-size:12px;color:#9ca3af">beyondGREEN Biotech · This is a private link for your account. Questions? Just reply to this email.</p></div></div>`
 }
 
-// Always CC Rudyp on every client-facing email.
+// Client-facing email: no team names. Replies go to the shared inbox; the team gets a blind copy.
 async function sendClientEmail(to: string, subject: string, inner: string): Promise<boolean> {
   if (!RESEND_API_KEY || !to) return false
   try {
     const res = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ from: `beyondGREEN <${FROM_EMAIL}>`, to: [to], cc: [NOTIFY], reply_to: [NOTIFY], bcc: ['Rudy@beyondgreenbiotech.com'], subject, html: shell(inner) }),
+      body: JSON.stringify({ from: `beyondGREEN <${FROM_EMAIL}>`, to: [to], reply_to: [CLIENT_REPLY_TO], bcc: [NOTIFY], subject, html: shell(inner) }),
     })
     return res.ok
   } catch { return false }
@@ -283,10 +257,9 @@ export async function GET(req: NextRequest, { params }: { params: { action: stri
     broker = { ar, openRfqs, openOrders, completedOrders, revenueActive, revenueCompleted, totalRevenue, totalProfit }
   }
 
-  const team = await buildTeam()
-
+  // No individual team members are shown to clients; messages go to the beyondGREEN team as a whole.
   return NextResponse.json(
-    { client: { name: client.name, company }, projects, broker, team },
+    { client: { name: client.name, company }, projects, broker, team: [] },
     { headers: { 'Cache-Control': 'no-store' } }
   )
 }
@@ -330,12 +303,11 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
     if (error) return NextResponse.json({ error: error.message || 'This link is invalid or has expired.' }, { status: 400 })
     const row = (Array.isArray(data) ? data[0] : data) as any
     // Self sign-ups: confirming via the emailed link verifies the email and links/creates the ERP customer.
-    if (row?.email) { try { await finalizeVerification(row.email) } catch { /* never block password set */ } }
     // Sign them straight in so a new client lands in the portal instead of a login screen.
     const res = NextResponse.json({ ok: true, email: row?.email || null, signed_in: false })
     if (row?.email) {
-      const { data: pc } = await admin.from('portal_clients').select('id, is_active').ilike('email', likeExact(row.email)).maybeSingle()
-      if (pc && (pc as any).is_active) {
+      const { data: pc } = await admin.from('portal_clients').select('id, is_active, approved_at, customer_id').ilike('email', likeExact(row.email)).maybeSingle()
+      if (pc && (pc as any).is_active && (pc as any).approved_at && (pc as any).customer_id) {
         const st = (crypto.randomUUID() + crypto.randomUUID()).replace(/-/g, '')
         await admin.from('portal_sessions').insert({ token: st, portal_client_id: (pc as any).id, expires_at: new Date(Date.now() + 1000 * 60 * 60 * 24 * 30).toISOString() })
         await admin.from('portal_clients').update({ last_login_at: new Date().toISOString() }).eq('id', (pc as any).id)
@@ -522,16 +494,16 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
     const content = String(body.content || '').trim()
     if (!content) return NextResponse.json({ error: 'Please enter a message.' }, { status: 400 })
     if (content.length > 5000) return NextResponse.json({ error: 'Message is too long.' }, { status: 400 })
-    const targets: string[] = kind === 'group' ? PORTAL_TEAM.map(m => m.email.toLowerCase()) : [String(body.recipient_email || '').toLowerCase().trim()]
-    if (kind !== 'group' && !TEAM_EMAILS.has(targets[0])) return NextResponse.json({ error: 'Unknown recipient.' }, { status: 400 })
+    void kind
+    const targets: string[] = PORTAL_TEAM.map(m => m.email.toLowerCase())
     const company = await companyName(client)
     const senderName = `${company || 'Client'}${client.name ? ` (${client.name})` : ''}`
-    const threadKey = kind === 'group' ? `grp:${client.id}` : `dm:${client.id}:${targets[0]}`
+    const threadKey = `grp:${client.id}`
     const rows = targets.map(t => ({ sender_email: client.email || 'client-portal', sender_name: senderName, recipient_email: t, content, thread_key: threadKey }))
     await admin.from('direct_messages').insert(rows)
     for (const t of targets) { await admin.from('notifications').insert({ recipient_email: t, sender_email: client.email || 'client-portal', message: `New message from ${company || client.name || 'a client'}: ${content.slice(0, 200)}`, page: 'Messages', is_read: false, type: 'message' }).then(() => {}, () => {}) }
     if (RESEND_API_KEY) {
-      const isGroup = kind === 'group'
+      const isGroup = true
       const html = shell(`<p style="margin:0 0 6px;font-size:16px;font-weight:700">New message from ${esc(company || 'a client')}</p><p style="margin:0 0 10px;font-size:14px">You received a new ${isGroup ? 'team ' : ''}message from <strong>${esc(company || client.name || 'a client')}</strong> in the client portal:</p><div style="background:#f5f6fa;border-left:3px solid #037f4c;padding:12px 16px;border-radius:0 8px 8px 0;font-size:14px;white-space:pre-wrap">${esc(content)}</div><div style="margin:16px 0"><a href="${SITE}/messages" style="display:inline-block;background:#037f4c;color:#fff;text-decoration:none;padding:10px 20px;border-radius:6px;font-weight:600">Open your messages</a></div>`)
       await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ from: `beyondGREEN <${FROM_EMAIL}>`, to: targets, cc: [NOTIFY], reply_to: client.email || undefined, bcc: ['Rudy@beyondgreenbiotech.com'], subject: isGroup ? `New team message from ${company || client.name || 'client'}` : `New message from ${company || client.name || 'client'}`, html }) }).catch(() => {})
     }
@@ -546,9 +518,9 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
     const kind = String(body.kind || 'direct')
     const me = client.email || 'client-portal'
     const meLower = me.toLowerCase()
-    const nameFor = (email: string) => { const e = (email || '').toLowerCase(); if (e === meLower) return 'You'; const m = PORTAL_TEAM.find(x => x.email.toLowerCase() === e); return m ? m.name : 'beyondGREEN team' }
+    const nameFor = (email: string) => ((email || '').toLowerCase() === meLower ? 'You' : 'beyondGREEN')
     let msgs: any[] = []
-    if (kind === 'group') {
+    if (kind === 'group' || kind === 'direct') {
       const grpKey = `grp:${client.id}`
       const { data: a } = await admin.from('direct_messages').select('id, sender_email, content, created_at').eq('thread_key', grpKey)
       const { data: b } = await admin.from('direct_messages').select('id, sender_email, content, created_at').eq('recipient_email', me).is('thread_key', null)
