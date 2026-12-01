@@ -7,7 +7,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { clientStage } from '@/lib/portalStages'
 import {
   admin, accountFromRequest, staffEmail, token, emailClient, notifyTeam, companyOf, esc, button, sendEmail,
-  NOTIFY, NOTIFY_ORDERS, NOTIFY_PROJECTS, NOTIFY_SIGNUPS, PORTAL_URL, safeFileName, signedUpload,
+  NOTIFY, NOTIFY_ORDERS, NOTIFY_PROJECTS, NOTIFY_SIGNUPS, PORTAL_URL, CLIENT_REPLY_TO, safeFileName, signedUpload,
   signedDownload, objectExists, BUCKET, likeExact, type PortalAccount,
 } from '@/lib/portalServer'
 import { familyOfProduct, FAMILY_MATERIAL, customerLines, piecesOf, packUrl, listFamilies } from '@/lib/compliancePacks'
@@ -51,6 +51,46 @@ async function customerOrders(customerId: string) {
     .eq('customer_id', customerId).not('archived', 'is', true).not('is_active', 'is', false)
     .order('created_at', { ascending: false }).limit(200)
   return ((data || []) as any[]).filter(o => String(o.status || '').toLowerCase() !== 'draft')
+}
+
+
+// Products this customer can order in the portal: everything on their sales orders and on quotes
+// we sent them. Keyed by SKU (or description), newest price wins.
+async function customerItems(customerId: string): Promise<any[]> {
+  const items: Record<string, any> = {}
+  const orders = await customerOrders(customerId)
+  const ids = orders.map(o => o.id)
+  const dateBy: Record<string, string> = {}
+  orders.forEach(o => { dateBy[o.id] = o.order_date || o.created_at })
+  if (ids.length) {
+    const { data: lns } = await admin.from('sales_order_lines').select('sales_order_id, sku, description, unit_of_measure, unit_price, product_id, quantity, qty').in('sales_order_id', ids)
+    for (const l of (lns || []) as any[]) {
+      const key = (l.sku || l.description || '').trim().toUpperCase()
+      if (!key || /^(FREIGHT|SHIPPING|SALES TAX|TAX|DEPOSIT)/.test(key)) continue
+      const when = dateBy[l.sales_order_id] || ''
+      const cur = items[key]
+      if (!cur || when > cur.last_ordered) items[key] = { key, sku: l.sku, description: l.description, unit: l.unit_of_measure, last_price: l.unit_price != null ? Number(l.unit_price) : null, product_id: l.product_id, last_qty: num(l.quantity ?? l.qty), last_ordered: when, times: (cur?.times || 0) + 1, source: 'order' }
+      else cur.times = (cur.times || 0) + 1
+    }
+  }
+  const { data: qs } = await admin.from('quotations').select('id, quote_date, created_at').eq('customer_id', customerId).neq('type', 'rfq').in('status', ['Sent', 'Accepted', 'Converted', 'Quoted']).not('is_active', 'is', false).order('created_at', { ascending: false }).limit(60)
+  const qids = ((qs || []) as any[]).map(q => q.id)
+  if (qids.length) {
+    const qdate: Record<string, string> = {}; ((qs || []) as any[]).forEach(q => { qdate[q.id] = q.quote_date || q.created_at })
+    const { data: ql } = await admin.from('quotation_lines').select('quotation_id, sku, description, product_name, unit_of_measure, unit_price, product_id').in('quotation_id', qids)
+    for (const l of (ql || []) as any[]) {
+      const key = (l.sku || l.description || l.product_name || '').trim().toUpperCase()
+      if (!key || items[key]) continue
+      items[key] = { key, sku: l.sku, description: l.description || l.product_name, unit: l.unit_of_measure, last_price: l.unit_price != null ? Number(l.unit_price) : null, product_id: l.product_id, last_qty: 0, last_ordered: '', quoted_on: qdate[l.quotation_id] || '', times: 0, source: 'quote' }
+    }
+  }
+  const pids = Object.values(items).map((i: any) => i.product_id).filter(Boolean)
+  if (pids.length) {
+    const { data: ps } = await admin.from('products').select('id, product_name, case_qty, product_image_url, is_discontinued').in('id', pids)
+    const byId: Record<string, any> = {}; (ps || []).forEach((p: any) => { byId[p.id] = p })
+    Object.values(items).forEach((i: any) => { const p = byId[i.product_id]; if (p) { i.name = p.product_name; i.case_qty = p.case_qty; i.image = p.product_image_url; i.discontinued = !!p.is_discontinued } })
+  }
+  return Object.values(items).filter((i: any) => !i.discontinued).sort((a: any, b: any) => (b.last_ordered || b.quoted_on || '').localeCompare(a.last_ordered || a.quoted_on || ''))
 }
 
 // ═══════════════════════════════ GET ═══════════════════════════════
@@ -111,37 +151,10 @@ export async function GET(req: NextRequest, { params }: { params: { action: stri
   }
 
   if (action === 'catalog') {
-    const q = str(req.nextUrl.searchParams.get('q'), 60)
-    const items: Record<string, any> = {}
-    if (acct.customer_id) {
-      const orders = await customerOrders(acct.customer_id)
-      const ids = orders.map(o => o.id)
-      const dateBy: Record<string, string> = {}
-      orders.forEach(o => { dateBy[o.id] = o.order_date || o.created_at })
-      if (ids.length) {
-        const { data: lns } = await admin.from('sales_order_lines').select('sales_order_id, sku, description, unit_of_measure, unit_price, product_id, quantity, qty').in('sales_order_id', ids)
-        for (const l of (lns || []) as any[]) {
-          const key = (l.sku || l.description || '').trim().toUpperCase()
-          if (!key) continue
-          const when = dateBy[l.sales_order_id] || ''
-          const cur = items[key]
-          if (!cur || when > cur.last_ordered) items[key] = { sku: l.sku, description: l.description, unit: l.unit_of_measure, last_price: l.unit_price != null ? Number(l.unit_price) : null, product_id: l.product_id, last_qty: num(l.quantity ?? l.qty), last_ordered: when, times: (cur?.times || 0) + 1 }
-          else cur.times = (cur.times || 0) + 1
-        }
-      }
-    }
-    const pids = Object.values(items).map((i: any) => i.product_id).filter(Boolean)
-    if (pids.length) {
-      const { data: ps } = await admin.from('products').select('id, product_name, case_qty, pieces_per_pack, packs_per_case, product_image_url, is_discontinued').in('id', pids)
-      const byId: Record<string, any> = {}; (ps || []).forEach((p: any) => { byId[p.id] = p })
-      Object.values(items).forEach((i: any) => { const p = byId[i.product_id]; if (p) { i.name = p.product_name; i.case_qty = p.case_qty; i.image = p.product_image_url; i.discontinued = !!p.is_discontinued } })
-    }
-    let search: any[] = []
-    if (q.length >= 2) {
-      const { data } = await admin.from('products').select('id, sku, product_name, unit_of_measure, case_qty, product_image_url, product_category').eq('is_active', true).not('is_discontinued', 'is', true).or(`product_name.ilike.%${q.replace(/[,()%]/g, ' ')}%,sku.ilike.%${q.replace(/[,()%]/g, ' ')}%`).limit(25)
-      search = ((data || []) as any[]).map(p => ({ product_id: p.id, sku: p.sku, name: p.product_name, description: p.product_name, unit: p.unit_of_measure, case_qty: p.case_qty, image: p.product_image_url, category: p.product_category }))
-    }
-    const list = Object.values(items).sort((a: any, b: any) => (b.last_ordered || '').localeCompare(a.last_ordered || ''))
+    // Clients order only their own products: SKUs they have bought or been quoted, at their prices.
+    const q = str(req.nextUrl.searchParams.get('q'), 60).toLowerCase()
+    const list = acct.customer_id ? await customerItems(acct.customer_id) : []
+    const search = q.length >= 2 ? list.filter((i: any) => `${i.sku || ''} ${i.name || ''} ${i.description || ''}`.toLowerCase().includes(q)).slice(0, 25) : []
     return J({ approved, items: list, search })
   }
 
@@ -362,7 +375,7 @@ async function websiteForm(req: NextRequest, body: any): Promise<NextResponse> {
   const to = topic === 'Order support' ? NOTIFY_ORDERS : NOTIFY_SIGNUPS
   const rows = Object.entries(extra).map(([k, v]) => `<br><strong>${esc(k)}:</strong> ${esc(v)}`).join('')
   await notifyTeam({ to, from: email, subject: `Website: ${topic} · ${company || name}`, message: `Website inquiry (${topic}) from ${name}${company ? ' at ' + company : ''}: ${message.slice(0, 200)}`, html: `<p style="margin:0 0 6px;font-size:16px;font-weight:700">New website inquiry: ${esc(topic)}</p><p style="margin:0 0 8px;font-size:14px;line-height:1.6"><strong>${esc(name)}</strong>${company ? ' · ' + esc(company) : ''}<br>${esc(email)}${rows}</p>${message ? `<div style="background:#f5f6fa;border-left:3px solid #037f4c;padding:12px 16px;font-size:14px;white-space:pre-wrap;line-height:1.5">${esc(message)}</div>` : ''}<p style="font-size:12px;color:#6b7280">Sent from ${esc(str(body.page, 200) || 'the website')}.${customerId ? ' Linked to Customer/Leads.' : ''}</p>`, contextPath: customerId ? `/sales/customers?item=${customerId}` : '/bizdev/client-portals', replyTo: email })
-  await sendEmail({ to: [email], subject: 'We received your message', html: `<p style="margin:0 0 10px;font-size:17px;font-weight:700">Thank you, ${esc(name.split(' ')[0])}</p><p style="margin:0 0 8px;font-size:14px;line-height:1.6">We received your message about <strong>${esc(topic)}</strong>. Someone from our team in Santa Ana will reply within one business day.</p><p style="margin:0;font-size:14px;line-height:1.6">If you buy from us regularly, the client portal lets you track orders, upload POs and book a call any time.</p>${button(`${PORTAL_URL}/portal/signup`, 'Open a portal account')}` })
+  await sendEmail({ to: [email], subject: 'We received your message', html: `<p style="margin:0 0 10px;font-size:17px;font-weight:700">Thank you, ${esc(name.split(' ')[0])}</p><p style="margin:0 0 8px;font-size:14px;line-height:1.6">We received your message about <strong>${esc(topic)}</strong>. Someone from our team in Santa Ana will reply within one business day.</p><p style="margin:0;font-size:14px;line-height:1.6">If you are a current client, you can request access to our client portal to track orders, reorder and book a call any time.</p>${button(`${PORTAL_URL}/portal/signup`, 'Request portal access')}` })
   void TOPIC_ROUTE
   return out({ ok: true })
 }
@@ -373,42 +386,30 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
 
   if (action === 'contact') return websiteForm(req, body)
 
-  // ── Public: create an account (verified by the emailed link) ──
-  if (action === 'signup') {
+  // ── Public: request access (current clients only). Creates a request, never an account. ──
+  if (action === 'request-access' || action === 'signup') {
     if (str(body.website_url)) return J({ ok: true })                         // honeypot
     if (num(body.t) && Date.now() - num(body.t) < 2500) return J({ ok: true })  // filled in by a bot
     const email = str(body.email, 200).toLowerCase()
     const company = str(body.company, 200)
     const name = str(body.name, 120)
+    const accountRef = str(body.account_ref, 160)
     if (!company) return bad('Please enter your company name.')
     if (!name) return bad('Please enter your name.')
     if (!EMAIL_RE.test(email)) return bad('Please enter a valid work email.')
     const ip = (req.headers.get('x-forwarded-for') || '').split(',')[0].trim()
     if (ip) {
-      const { count } = await admin.from('portal_clients').select('id', { count: 'exact', head: true }).eq('signup_ip', ip).gte('created_at', new Date(Date.now() - 3600000).toISOString())
-      if ((count || 0) >= 5) return bad('Too many sign-ups from this network. Please try again later or email info@byndgrn.com.', 429)
+      const { count } = await admin.from('portal_access_requests').select('id', { count: 'exact', head: true }).eq('signup_ip', ip).gte('created_at', new Date(Date.now() - 3600000).toISOString())
+      if ((count || 0) >= 5) return bad('Too many requests from this network. Please try again later or email info@byndgrn.com.', 429)
     }
-    const { data: existing } = await admin.from('portal_clients').select('id, email_verified_at, password_hash, is_active').ilike('email', likeExact(email)).maybeSingle()
-    let clientId = (existing as any)?.id as string | undefined
-    if (existing && ((existing as any).password_hash || !(existing as any).is_active)) {
-      // Already has an account: don't reveal anything, just point them to sign in / reset.
-      return J({ ok: true })
+    // One open request per email is enough; answer the same way either way.
+    const { data: open } = await admin.from('portal_access_requests').select('id').ilike('email', likeExact(email)).eq('status', 'Pending').limit(1)
+    if (!open || !open.length) {
+      const { error } = await admin.from('portal_access_requests').insert({ company, name, email, phone: str(body.phone, 40) || null, title: str(body.title, 80) || null, account_ref: accountRef || null, message: str(body.message, 1000) || null, signup_ip: ip || null })
+      if (error) return bad('Could not send the request. Please try again.', 500)
+      await notifyTeam({ to: NOTIFY_SIGNUPS, from: email, subject: `Portal access request: ${company}`, message: `${company} (${name}, ${email}) asked for client portal access. Match them to a customer and send an invite, or decline.`, html: `<p style="margin:0 0 6px;font-size:16px;font-weight:700">Portal access request</p><p style="margin:0;font-size:14px;line-height:1.6"><strong>${esc(company)}</strong><br>${esc(name)}${body.title ? ' · ' + esc(body.title) : ''}<br>${esc(email)}${body.phone ? ' · ' + esc(body.phone) : ''}${accountRef ? '<br>Reference: ' + esc(accountRef) : ''}${body.message ? '<br><br>' + esc(str(body.message, 1000)) : ''}</p><p style="margin:10px 0 0;font-size:13px;color:#6b7280">Nothing is created until you approve it. Only current clients should be invited.</p>`, contextPath: '/bizdev/client-portals?tab=signups', replyTo: email })
+      await sendEmail({ to: [email], bcc: [], replyTo: CLIENT_REPLY_TO, subject: 'We received your portal access request', html: `<p style="margin:0 0 10px;font-size:17px;font-weight:700">Thank you, ${esc(name.split(' ')[0])}</p><p style="margin:0 0 8px;font-size:14px;line-height:1.6">We received your request for access to the beyondGREEN client portal for <strong>${esc(company)}</strong>. The portal is for current clients. Once we confirm your account, you will receive an invitation by email to set your password.</p><p style="margin:0;font-size:13px;color:#6b7280">If you did not make this request, you can ignore this email.</p>` })
     }
-    const onboarding = { business_type: str(body.business_type, 80), interest: Array.isArray(body.interest) ? body.interest.map((x: any) => str(x, 60)).slice(0, 8) : [], website: str(body.website, 200), legal_name: company, how_heard: str(body.how_heard, 120) }
-    if (!clientId) {
-      const { data: ins, error } = await admin.from('portal_clients').insert({ name, company_name: company, email, phone: str(body.phone, 40) || null, title: str(body.title, 80) || null, is_active: true, signup_source: 'self', signup_ip: ip || null, onboarding, created_by: 'self-signup' }).select('id').single()
-      if (error) return bad('Could not create the account. Please try again.', 500)
-      clientId = (ins as any).id
-    }
-    const t = token()
-    await admin.from('portal_password_tokens').insert({ token: t, portal_client_id: clientId, expires_at: new Date(Date.now() + 1000 * 60 * 60 * 48).toISOString() })
-    const link = `${PORTAL_URL}/portal/set-password?token=${t}&welcome=1`
-    await emailClient(email, 'Confirm your email to open your beyondGREEN portal',
-      `<p style="margin:0 0 10px;font-size:17px;font-weight:700">Welcome to beyondGREEN</p>`
-      + `<p style="margin:0 0 12px;font-size:14px;line-height:1.6">Hi ${esc(name)}, confirm your email and set a password to open your portal. From there you can start a project, book a call with our team, upload documents, and track quotes and orders.</p>`
-      + button(link, 'Confirm email and set password')
-      + `<p style="margin:0;font-size:12px;color:#6b7280">This link expires in 48 hours. If you didn't sign up, you can ignore this email.</p>`)
-    await notifyTeam({ to: NOTIFY_SIGNUPS, from: email, subject: `New portal sign-up: ${company}`, message: `New portal sign-up: ${company} (${name}, ${email}) — waiting for email confirmation.`, html: `<p style="margin:0 0 6px;font-size:16px;font-weight:700">New portal sign-up</p><p style="margin:0;font-size:14px;line-height:1.6"><strong>${esc(company)}</strong><br>${esc(name)}${body.title ? ' · ' + esc(body.title) : ''}<br>${esc(email)}${body.phone ? ' · ' + esc(body.phone) : ''}<br>Type: ${esc(onboarding.business_type || '—')} · Interested in: ${esc(onboarding.interest.join(', ') || '—')}</p>`, contextPath: '/bizdev/client-portals', replyTo: email })
     return J({ ok: true })
   }
 
@@ -514,6 +515,9 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
   if (action === 'order-request') {
     if (!approved) return bad('Your account is waiting for approval. You can still send us your PO by message, or finish onboarding so we can approve you faster.', 403)
     const lines = (Array.isArray(body.lines) ? body.lines : []).slice(0, 60).map((l: any) => ({ product_id: isUuid(l.product_id) ? l.product_id : null, sku: str(l.sku, 60) || null, description: str(l.description, 300) || null, quantity: num(l.quantity), unit: str(l.unit, 20) || null, last_price: l.last_price != null ? num(l.last_price) : null })).filter((l: any) => l.quantity > 0 && l.quantity <= 10_000_000 && (l.sku || l.description || l.product_id))
+    const allowed = new Set((await customerItems(acct.customer_id as string)).map((i: any) => i.key))
+    const outside = lines.filter((l: any) => !allowed.has(String(l.sku || l.description || '').trim().toUpperCase()))
+    if (outside.length) return bad('One or more items are not on your account. Please message us to add a new product.')
     const poPath = str(body.po_path, 400)
     if (!lines.length && !poPath) return bad('Add at least one item or attach your PO.')
     if (poPath && (!ownsPath(acct, poPath, 'po') || !(await objectExists(poPath)))) return bad('The PO upload did not finish. Please attach it again.')
@@ -667,6 +671,51 @@ async function confirmBooking(o: { id: string; acct: { email: string; name: stri
 
 // ═══════════════════════════ Staff actions ═══════════════════════════
 async function staffAction(action: string, body: any, staff: string): Promise<NextResponse> {
+  // Invite a current client: link to the ERP customer, approve, and email a set-password link.
+  // Used both for direct invites and for approving an access request.
+  if (action === 'staff-invite') {
+    const customerId = str(body.customerId, 60)
+    const email = str(body.email, 200).toLowerCase()
+    const name = str(body.name, 120) || null
+    const requestId = str(body.requestId, 60)
+    if (!isUuid(customerId)) return bad('Pick the ERP customer this contact belongs to.')
+    if (!EMAIL_RE.test(email)) return bad('Enter a valid email.')
+    const { data: cust } = await admin.from('customers').select('id, company_name, customer_status, board, is_merged').eq('id', customerId).maybeSingle()
+    const cu = cust as any
+    if (!cu || cu.is_merged) return bad('Customer not found.')
+    const { data: ex } = await admin.from('portal_clients').select('id, customer_id').ilike('email', likeExact(email)).maybeSingle()
+    let clientId = (ex as any)?.id as string | undefined
+    const now = new Date().toISOString()
+    if (clientId) {
+      await admin.from('portal_clients').update({ customer_id: customerId, company_name: cu.company_name, name: name || undefined, is_active: true, approved_at: now, approved_by: staff, updated_at: now }).eq('id', clientId)
+    } else {
+      const { data: ins, error } = await admin.from('portal_clients').insert({ email, name, company_name: cu.company_name, customer_id: customerId, is_active: true, signup_source: requestId ? 'request' : 'staff', approved_at: now, approved_by: staff, created_by: staff }).select('id').single()
+      if (error || !ins) return bad('Could not create the portal account.', 500)
+      clientId = (ins as any).id
+    }
+    const t = token()
+    await admin.from('portal_password_tokens').insert({ token: t, portal_client_id: clientId, expires_at: new Date(Date.now() + 1000 * 60 * 60 * 24 * 7).toISOString() })
+    const link = `${PORTAL_URL}/portal/set-password?token=${t}&welcome=1`
+    const sent = await emailClient(email, `You're invited to the beyondGREEN client portal`,
+      `<p style="margin:0 0 10px;font-size:18px;font-weight:700">Welcome to your client portal</p>`
+      + `<p style="margin:0 0 12px;font-size:14px;line-height:1.6">Hi ${esc(name || cu.company_name)}, your private beyondGREEN portal for <strong>${esc(cu.company_name)}</strong> is ready. Track every order from confirmation to delivery, reorder your products in a few clicks, review quotes and download invoices and documents.</p>`
+      + button(link, 'Set your password')
+      + `<p style="margin:0;font-size:12px;color:#6b7280">This invitation expires in 7 days. It was sent only to you; please do not forward it.</p>`)
+    if (requestId && isUuid(requestId)) await admin.from('portal_access_requests').update({ status: 'Approved', customer_id: customerId, portal_client_id: clientId, reviewed_by: staff, reviewed_at: now }).eq('id', requestId)
+    return J({ ok: true, sent, clientId })
+  }
+
+  if (action === 'staff-request-decline') {
+    const id = str(body.requestId, 60)
+    if (!isUuid(id)) return bad('not found', 404)
+    const { data: r } = await admin.from('portal_access_requests').select('id, email, name, status').eq('id', id).maybeSingle()
+    const rr = r as any
+    if (!rr || rr.status !== 'Pending') return bad('This request was already handled.')
+    await admin.from('portal_access_requests').update({ status: 'Declined', decline_reason: str(body.reason, 500) || null, reviewed_by: staff, reviewed_at: new Date().toISOString() }).eq('id', id)
+    if (body.notify) await emailClient(rr.email, 'Your beyondGREEN portal request', `<p style="margin:0 0 10px;font-size:16px;font-weight:700">Thank you for your interest</p><p style="margin:0 0 8px;font-size:14px;line-height:1.6">The client portal is available to current beyondGREEN clients. We could not match your request to an active account. If you would like to work with us, please reply to this email and our team will be glad to help.</p>`)
+    return J({ ok: true })
+  }
+
   if (action === 'staff-approve') {
     const id = str(body.clientId, 60)
     const approve = body.approve !== false
