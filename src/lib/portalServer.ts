@@ -56,6 +56,8 @@ export async function accountFromRequest(req: NextRequest): Promise<PortalAccoun
   if (new Date((sess as any).expires_at).getTime() < Date.now()) return null
   const { data: c } = await admin.from('portal_clients').select(ACCOUNT_COLS).eq('id', (sess as any).portal_client_id).maybeSingle()
   if (!c || !(c as any).is_active) return null
+  // Invite-only: an account must be approved and linked to an ERP customer to see anything.
+  if (!(c as any).approved_at || !(c as any).customer_id) return null
   return c as any
 }
 
@@ -85,7 +87,8 @@ export function button(href: string, label: string): string {
   return `<div style="margin:16px 0"><a href="${esc(href)}" style="display:inline-block;background:#037f4c;color:#ffffff;text-decoration:none;padding:11px 22px;border-radius:6px;font-size:14px;font-weight:600">${esc(label)}</a></div>`
 }
 
-export async function sendEmail(opts: { to: string[]; subject: string; html: string; replyTo?: string | null; cc?: string[] }): Promise<boolean> {
+export const CLIENT_REPLY_TO = process.env.PORTAL_REPLY_TO || 'info@byndgrn.com'
+export async function sendEmail(opts: { to: string[]; subject: string; html: string; replyTo?: string | null; cc?: string[]; bcc?: string[] }): Promise<boolean> {
   if (!RESEND_API_KEY || !opts.to.length) return false
   try {
     const res = await fetch('https://api.resend.com/emails', {
@@ -95,6 +98,7 @@ export async function sendEmail(opts: { to: string[]; subject: string; html: str
         from: `beyondGREEN <${FROM_EMAIL}>`,
         to: opts.to,
         cc: opts.cc && opts.cc.length ? opts.cc : undefined,
+        bcc: opts.bcc && opts.bcc.length ? opts.bcc : undefined,
         reply_to: opts.replyTo ? [opts.replyTo] : [NOTIFY],
         subject: opts.subject,
         html: shell(opts.html),
@@ -104,9 +108,9 @@ export async function sendEmail(opts: { to: string[]; subject: string; html: str
   } catch { return false }
 }
 
-// Client-facing email: always CC Rudyp, like the rest of the portal.
+// Client-facing email: no team names. Replies go to the shared inbox; the team gets a blind copy.
 export async function emailClient(to: string, subject: string, inner: string): Promise<boolean> {
-  return sendEmail({ to: [to], cc: [NOTIFY], subject, html: inner })
+  return sendEmail({ to: [to], bcc: [NOTIFY], replyTo: CLIENT_REPLY_TO, subject, html: inner })
 }
 
 // ERP bell notification + email to the team.
