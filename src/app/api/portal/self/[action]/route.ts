@@ -14,6 +14,7 @@ import {
   BOOKING_HOST, SLOT_MINUTES, BOOKING_TZ, candidateSlots, outlookBusy, freeSlots, createZoomMeeting,
   createOutlookEvent, cancelOutlookEvent, fmtSlot,
 } from '@/lib/portalBooking'
+import { syncCatalog, ensureFreshCatalog, familyOf, FAMILIES } from '@/lib/portalCatalog'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
@@ -109,6 +110,15 @@ export async function GET(req: NextRequest, { params }: { params: { action: stri
       accounts: ((list || []) as any[]).map(c => ({ id: c.id, company: c.company_name, name: c.name, email: c.email, last_login_at: c.last_login_at,
         status: c.is_active && c.approved_at && c.customer_id ? 'Active' : c.is_active ? 'Not linked' : 'Inactive' })),
     })
+  }
+
+  // Product catalog from byndgrn.com (synced copy), minus anything staff hid from portals.
+  if (action === 'catalog') {
+    await ensureFreshCatalog()
+    const { data } = await admin.from('portal_catalog').select('shopify_id, handle, title, product_type, description, image_url, images, options').eq('is_visible', true).eq('removed_from_site', false).order('sort').order('title')
+    const items = ((data || []) as any[]).map(p => ({ ...p, family: familyOf(p.product_type) }))
+    const fams = [...FAMILIES, { key: 'other', label: 'More products', types: [] }].filter(f => items.some(i => i.family === f.key)).map(f => ({ key: f.key, label: f.label }))
+    return J({ items, families: fams, can_quote: !!acct.customer_id })
   }
 
   if (action === 'account') {
@@ -583,6 +593,48 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
     return J({ ok: true })
   }
 
+  if (action === 'catalog-quote') {
+    if (!acct.customer_id) return bad('Your account is still being set up. Please message us and we will quote it.', 409)
+    const sid = Number(body.shopify_id)
+    const { data: prod } = await admin.from('portal_catalog').select('shopify_id, title, product_type, options, url, is_visible, removed_from_site').eq('shopify_id', sid).maybeSingle()
+    const p = prod as any
+    if (!p || !p.is_visible || p.removed_from_site) return bad('That product is no longer available.', 404)
+    const qty = num(String(body.quantity ?? '').replace(/[^0-9.]/g, ''))
+    if (qty <= 0) return bad('Enter the quantity you need.')
+    const unit = str(body.unit, 20) || 'cases'
+    const sel = body.selections && typeof body.selections === 'object' ? body.selections : {}
+    const picked = ((p.options || []) as any[]).map(o => { const v = str(sel[o.name], 160); return v ? `${o.name}: ${v}` : '' }).filter(Boolean)
+    const custom = !!body.custom_print
+    const desc = [p.title, ...picked].join(' / ')
+    const notes = [
+      `Quote requested from the portal catalog by ${acct.name || ''} <${acct.email}>`,
+      `Product: ${p.title}${p.product_type ? ` (${p.product_type})` : ''}`,
+      picked.length ? `Options: ${picked.join(', ')}` : '',
+      `Quantity: ${qty.toLocaleString('en-US')} ${unit}`,
+      `Frequency: ${str(body.frequency, 60) || '-'}`,
+      `Custom printing or private label: ${custom ? 'Yes' : 'No'}${custom && str(body.print_notes, 600) ? ` - ${str(body.print_notes, 600)}` : ''}`,
+      `Target date: ${str(body.target_date, 40) || '-'}`,
+      `Ship to: ${str(body.ship_to, 300) || '-'}`,
+      str(body.notes, 2000) ? `Notes:\n${str(body.notes, 2000)}` : '',
+      `Website listing: ${p.url}`,
+    ].filter(Boolean).join('\n\n')
+    let quote: any = null
+    for (let attempt = 0; attempt < 4 && !quote; attempt++) {
+      const number = await nextQuoteNumber()
+      const qn = attempt ? number.replace(/(\d+)$/, m => String(Number(m) + attempt).padStart(4, '0')) : number
+      const { data, error } = await admin.from('quotations').insert({ quote_number: qn, customer_id: acct.customer_id, type: 'rfq', status: 'Quoting', notes, client_portal_visible: true, client_portal_name: `Quote request: ${p.title}`.slice(0, 140), is_active: true, shipping_address: str(body.ship_to, 300) || null }).select('id, quote_number').single()
+      if (!error) quote = data
+      else if (!/duplicate|unique/i.test(error.message)) return bad('Could not send the request. Please try again.', 500)
+    }
+    if (!quote) return bad('Could not send the request. Please try again.', 500)
+    await admin.from('quotation_lines').insert({ quotation_id: quote.id, line_number: 1, description: desc.slice(0, 300), quantity: qty, unit_of_measure: unit, unit_price: 0, line_total: 0 }).then(() => {}, () => {})
+    const { data: pc } = await admin.from('portal_clients').select('notify_emails').eq('id', acct.id).maybeSingle()
+    const to = (((pc as any)?.notify_emails || []) as string[]).filter(e => /@/.test(e))
+    await notifyTeam({ to: to.length ? to : NOTIFY_PROJECTS, from: acct.email, subject: `Quote request from ${company}: ${p.title}`, message: `${company} requested a quote for ${p.title} (${quote.quote_number}).`, html: `<p style="margin:0 0 6px;font-size:16px;font-weight:700">New quote request from the portal catalog</p><p style="margin:0 0 8px;font-size:14px"><strong>${esc(company)}</strong> · ${esc(p.title)} · ${esc(quote.quote_number)}</p><div style="background:#f5f6fa;border-left:3px solid #037f4c;padding:12px 16px;border-radius:0 8px 8px 0;font-size:13px;white-space:pre-wrap;line-height:1.5">${esc(notes)}</div>`, contextPath: `/sales/quotations?item=${quote.id}`, replyTo: acct.email })
+    await emailClient(acct.email, `Quote request received: ${p.title}`, `<p style="margin:0 0 10px;font-size:17px;font-weight:700">We have your quote request</p><p style="margin:0 0 8px;font-size:14px;line-height:1.6">Thank you for asking about <strong>${esc(p.title)}</strong> (${esc(quote.quote_number)}). Our team will review it and send your quote to your portal, usually within one business day.</p>${button(`${PORTAL_URL}/portal/projects`, 'Track your request')}`)
+    return J({ ok: true, id: quote.id, number: quote.quote_number })
+  }
+
   if (action === 'project-create') {
     if (!acct.customer_id) return bad('Your account is still being set up. Please try again in a minute.', 409)
     const name = str(body.name, 140)
@@ -710,6 +762,21 @@ async function confirmBooking(o: { id: string; acct: { email: string; name: stri
 
 // ═══════════════════════════ Staff actions ═══════════════════════════
 async function staffAction(action: string, body: any, staff: string): Promise<NextResponse> {
+  // Portal catalog: list, refresh from byndgrn.com, and show or hide items in every portal.
+  if (action === 'staff-catalog-list') {
+    const { data } = await admin.from('portal_catalog').select('shopify_id, title, product_type, image_url, url, is_visible, removed_from_site, synced_at').order('removed_from_site').order('product_type').order('title')
+    return J({ items: ((data || []) as any[]).map(p => ({ ...p, family: familyOf(p.product_type) })) })
+  }
+  if (action === 'staff-catalog-sync') {
+    try { const r = await syncCatalog(); return J({ ok: true, ...r }) } catch (e: any) { return bad(`Could not refresh from the website: ${e?.message || e}`, 502) }
+  }
+  if (action === 'staff-catalog-toggle') {
+    const ids = (Array.isArray(body.ids) ? body.ids : [body.shopify_id]).map((x: any) => Number(x)).filter((n: number) => Number.isFinite(n) && n > 0).slice(0, 500)
+    if (!ids.length) return bad('Nothing selected.')
+    const { error } = await admin.from('portal_catalog').update({ is_visible: !!body.visible, updated_at: new Date().toISOString() }).in('shopify_id', ids)
+    if (error) return bad(error.message, 500)
+    return J({ ok: true, by: staff })
+  }
   // Invite a current client: link to the ERP customer, approve, and email a set-password link.
   // Used both for direct invites and for approving an access request.
   if (action === 'staff-invite') {
