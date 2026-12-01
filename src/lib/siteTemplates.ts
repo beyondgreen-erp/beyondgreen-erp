@@ -25,8 +25,8 @@ export function tplLink(path: string): string {
   const out = new URLSearchParams()
   if (parts[0] === 'account') out.set('screen', 'account')
   else if (parts[0] === 'templates' && ['login', 'welcome', 'reset', 'success'].includes(parts[1] || '')) out.set('screen', parts[1])
-  else if (parts[0] === 'templates' && parts[1] && parts[2]) out.set('t', `${parts[1]}/${parts[2]}`)
-  else if (parts[0] === 'templates' && parts[1]) out.set('c', parts[1])
+  else if (parts[0] === 'templates' && parts[1] && parts[2]) base = `${TPL_SITE}/pages/${parts[2]}-die-line-template`
+  else if (parts[0] === 'templates' && parts[1]) base = `${TPL_SITE}/pages/${parts[1]}-die-line-templates`
   else if (parts[0] && parts[0] !== 'templates') base = `${SITE_PUBLIC}/${parts.join('/')}`
   qs.forEach((v, k) => out.set(k, v))
   const s = out.toString()
