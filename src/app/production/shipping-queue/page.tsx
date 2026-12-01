@@ -1472,6 +1472,9 @@ export default function ShippingQueuePage() {
       ship_cost: shipCost ? parseFloat(shipCost) : null, broker_cost: shipBrokerCost ? parseFloat(shipBrokerCost) : null,
       ship_date: now.toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' }), order_date: o.order_date || null,  // Pacific calendar date, not UTC — an evening-PT closeout must not roll to the next day
       total_value: shipmentValue, ship_to_address: st.addr || null,
+// Billing runs below, once the shipment lines exist. Billing on the bare insert read the
+// order lines instead and invoiced the wrong quantities on partial shipments.
+app_billed: true,
       bol_number: bolForm?.bolNumber || null, packing_slip_url: coSlipUrl || null, pod_file_url: coBolUrl || null,
       month_group: now.toLocaleDateString('en-US', { month: 'long', year: 'numeric' }),
       ...extra,
@@ -1487,7 +1490,14 @@ export default function ShippingQueuePage() {
       if (lineRows.length) {
         const { error: slErr } = await sb.from('shipment_lines').insert(lineRows)
         if (slErr) console.error('shipment_lines insert error:', slErr.message)
-      }
+}
+// Invoice exactly what is in this shipment (its lines, priced from the order).
+const { error: billErr } = await sb.rpc('create_bill_for_shipment', { p_shipment_id: targetId })
+if (billErr) {
+console.error('auto-bill error:', billErr.message)
+// Hand billing back to the database trigger so the shipment is never left without a bill.
+await sb.from('shipments').update({ app_billed: false, status: (extra.status as string) || 'Shipped' }).eq('id', targetId)
+}
     }
     if (targetId) {
       // Consolidate the order's comments + attachments onto the shipment (handle both singular/plural record_type conventions)
@@ -1569,7 +1579,26 @@ export default function ShippingQueuePage() {
           setCoBusy(''); return
         }
       }
-      // Roll the shipped qty into each order line's completed_qty and decide full vs partial.
+      // Rows added by hand on the packing screen are not tied to an order line, so they were
+// taken off inventory but never billed or counted as shipped. Tie each one to the order
+// line with the same SKU; anything that is not on the order has to be confirmed on purpose.
+{
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const { data: ordLines } = await sb.from('sales_order_lines').select('id, sku, unit_price').eq('sales_order_id', activeItem.sales_order_id)
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const bySku = new Map(((ordLines as any[]) || []).map(l => [String(l.sku || '').trim().toUpperCase(), l]))
+for (const r of plan) {
+if (r.lineId || !r.sku) continue
+const l = bySku.get(String(r.sku).trim().toUpperCase())
+if (l) { r.lineId = l.id; if (!r.unitPrice) r.unitPrice = Number(l.unit_price) || 0 }
+}
+const offOrder = plan.filter(r => !r.lineId && (Number(r.shippedUnits) || 0) > 0)
+if (offOrder.length && bySku.size > 0) {
+const list = offOrder.map(r => `${r.sku || '(no SKU)'}: ${r.shippedUnits}`).join('\n')
+if (!confirm(`These items are not on order ${o?.order_number || ''}:\n\n${list}\n\nThey will come off inventory but will NOT be billed.\n\nTo bill them, press Cancel, add them to the order in the Order Pipeline with a price, then ship.\n\nShip them without billing?`)) { setCoBusy(''); return }
+}
+}
+// Roll the shipped qty into each order line's completed_qty and decide full vs partial.
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const { data: curLines } = await sb.from('sales_order_lines').select('id, sku, quantity, qty, completed_qty, quantity_shipped, unit_price, stock_item, stock_qty').eq('sales_order_id', activeItem.sales_order_id)
       // Value of THIS shipment only. createShipment otherwise stamps the whole
