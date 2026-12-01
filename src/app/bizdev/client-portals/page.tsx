@@ -199,7 +199,7 @@ export default function ClientPortalsAdmin() {
       <div className="flex flex-wrap items-center gap-2 mb-4">
         <button onClick={() => setTab('clients')} className={`text-sm font-semibold rounded-lg px-3 py-1.5 ${tab === 'clients' ? 'text-white' : 'text-gray-500 bg-white border border-[#E4E6EE]'}`} style={tab === 'clients' ? { background: GREEN } : {}}>Accounts</button>
         <button onClick={() => setTab('messages')} className={`text-sm font-semibold rounded-lg px-3 py-1.5 flex items-center gap-1.5 ${tab === 'messages' ? 'text-white' : 'text-gray-500 bg-white border border-[#E4E6EE]'}`} style={tab === 'messages' ? { background: GREEN } : {}}>Messages {unread > 0 && <span className="bg-red-500 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full">{unread}</span>}</button>
-        {([['signups', 'Access requests', opsCounts.signups], ['orders', 'Portal orders', opsCounts.orders], ['calls', 'Calls', opsCounts.calls], ['docs', 'Shared docs', 0]] as const).map(([k, label, n]) => (
+        {([['signups', 'Access requests', opsCounts.signups], ['orders', 'Portal orders', opsCounts.orders], ['calls', 'Calls', opsCounts.calls], ['docs', 'Client documents', 0]] as const).map(([k, label, n]) => (
           <button key={k} onClick={() => setTab(k)} className={`text-sm font-semibold rounded-lg px-3 py-1.5 flex items-center gap-1.5 ${tab === k ? 'text-white' : 'text-gray-500 bg-white border border-[#E4E6EE]'}`} style={tab === k ? { background: GREEN } : {}}>{label} {n > 0 && <span className="bg-red-500 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full">{n}</span>}</button>
         ))}
       </div>
