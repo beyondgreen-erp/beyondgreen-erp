@@ -43,6 +43,112 @@ function Stat({ label, value, sub, href }: { label: string; value: React.ReactNo
   return href ? <Link href={href} className="block">{body}</Link> : body
 }
 
+
+// Prospect view: an account with quotes but no orders yet (a quoted lead). Their quote comes first,
+// then a clearly labelled preview of what live clients see, to show what working with us looks like.
+function ExampleTag() { return <span className="text-[10px] font-bold uppercase tracking-wider rounded-full px-2 py-0.5 bg-amber-50 text-amber-700 border border-amber-200">Example</span> }
+
+function ProspectOverview({ quotes }: { quotes: any[] }) {
+  const open = quotes.filter(q => q.can_accept)
+  const steps = [
+    { t: 'Review your quote', d: 'Pricing, quantities and terms, all in one place.', done: quotes.length > 0 },
+    { t: 'Accept it online', d: 'One click, with your PO number if you have one.', done: quotes.some(q => ['Accepted', 'Converted'].includes(q.status)) },
+    { t: 'Complete your company profile', d: 'Billing, shipping and tax details for your account.', href: '/portal/account' },
+    { t: 'Track your first order live', d: 'From confirmation to production to delivery.' },
+  ]
+  const impact = [{ m: 'Jan', v: 38 }, { m: 'Feb', v: 52 }, { m: 'Mar', v: 61 }, { m: 'Apr', v: 74 }, { m: 'May', v: 88 }, { m: 'Jun', v: 100 }]
+  return (
+    <div className="space-y-6">
+      <section className="rounded-2xl p-6 text-white shadow-sm" style={{ background: 'linear-gradient(120deg,#06512f,#0b8a4f 60%,#5fb84a)' }}>
+        <p className="text-[11px] font-bold uppercase tracking-[.14em] text-white/70">Welcome to beyondGREEN</p>
+        <h2 className="text-2xl font-extrabold mt-1">Your quote is ready for review</h2>
+        <p className="text-sm text-white/85 mt-1 max-w-2xl">Everything about your project lives here: your quote today, and live order tracking, impact reports and easy reordering once you place your first order.</p>
+        <div className="flex flex-wrap gap-2 mt-4">
+          <Link href="/portal/quotes" className="inline-flex items-center rounded-lg px-4 py-2 text-sm font-bold bg-white" style={{ color: '#06512f' }}>{open.length ? 'Review and accept your quote →' : 'View your quotes →'}</Link>
+          <Link href="/portal/book" className="inline-flex items-center rounded-lg px-4 py-2 text-sm font-semibold border border-white/40 text-white hover:bg-white/10">Book a call with us</Link>
+        </div>
+      </section>
+
+      <div className="grid lg:grid-cols-[1fr_320px] gap-6 items-start">
+        <div className="space-y-6">
+          <section className={cardCls}>
+            <div className="flex items-center justify-between px-5 py-4 border-b border-[#EEF0F4]">
+              <h2 className="font-semibold text-[15px]" style={{ color: INK }}>Your quotes</h2>
+              <Link href="/portal/quotes" className="text-[13px] font-semibold" style={{ color: GREEN }}>Open quotes</Link>
+            </div>
+            {quotes.length === 0 ? <p className="px-5 py-6 text-[13px] text-gray-500">Your quote will appear here as soon as it is sent.</p> : (
+              <div className="divide-y divide-[#F1F3F6]">
+                {quotes.slice(0, 6).map(q => (
+                  <Link key={q.id} href="/portal/quotes" className="px-5 py-3.5 flex items-center justify-between gap-3 hover:bg-[#FAFBFC]">
+                    <div className="min-w-0"><p className="text-[14px] font-semibold truncate" style={{ color: INK }}>{q.name || `Quote ${q.number}`}</p><p className="text-[12px] text-gray-500">Quote {q.number} · {fmtDate(q.date)}{q.expires ? ` · valid until ${fmtDate(q.expires)}` : ''}{q.total ? ` · ${money(q.total)}` : ''}</p></div>
+                    <div className="flex items-center gap-2"><Pill tone={q.stage?.tone}>{q.stage?.label}</Pill>{q.can_accept && <span className="text-[12px] font-bold" style={{ color: GREEN }}>Review →</span>}</div>
+                  </Link>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className={cardCls}>
+            <div className="px-5 py-4 border-b border-[#EEF0F4]">
+              <h2 className="font-semibold text-[15px]" style={{ color: INK }}>What you get as a beyondGREEN client</h2>
+              <p className="text-[12px] text-gray-500 mt-0.5">A preview of your account once your first order is placed. The figures below are examples.</p>
+            </div>
+            <div className="p-5 grid md:grid-cols-2 gap-4">
+              <div className="rounded-xl border border-[#EEF0F4] p-4">
+                <div className="flex items-center justify-between mb-3"><p className="text-[13px] font-semibold" style={{ color: INK }}>Live order tracking</p><ExampleTag /></div>
+                <p className="text-[12px] text-gray-500 mb-2">SO 12345 · 120 cases · ship by Mar 14</p>
+                <Journey label="In Production" />
+                <p className="text-[11px] text-gray-400 mt-2">Every order, step by step, with email updates at each milestone.</p>
+              </div>
+              <div className="rounded-xl border border-[#EEF0F4] p-4">
+                <div className="flex items-center justify-between mb-3"><p className="text-[13px] font-semibold" style={{ color: INK }}>Your impact report</p><ExampleTag /></div>
+                <div className="flex items-end gap-1.5 h-20">
+                  {impact.map(b => <div key={b.m} className="flex-1 flex flex-col items-center gap-1"><div className="w-full rounded-t-md" style={{ height: `${b.v * 0.7}px`, background: 'linear-gradient(180deg,#5fb84a,#0b8a4f)' }} /><span className="text-[10px] text-gray-400">{b.m}</span></div>)}
+                </div>
+                <p className="text-[11px] text-gray-400 mt-2">Pounds of plastic kept out of landfill by your orders, ready to share with your customers.</p>
+              </div>
+              <div className="rounded-xl border border-[#EEF0F4] p-4">
+                <div className="flex items-center justify-between mb-3"><p className="text-[13px] font-semibold" style={{ color: INK }}>One-click reorders</p><ExampleTag /></div>
+                <div className="flex items-center justify-between rounded-lg bg-[#F7FAF8] px-3 py-2"><div><p className="text-[13px] font-semibold" style={{ color: INK }}>SO 12301</p><p className="text-[11px] text-gray-500">Shipped Feb 2</p></div><span className="text-[12px] font-semibold rounded-lg px-3 py-1.5 border border-[#E4E6EE] bg-white" style={{ color: GREEN }}>Reorder</span></div>
+                <p className="text-[11px] text-gray-400 mt-2">Your products and pricing saved, so reordering takes seconds.</p>
+              </div>
+              <div className="rounded-xl border border-[#EEF0F4] p-4">
+                <div className="flex items-center justify-between mb-3"><p className="text-[13px] font-semibold" style={{ color: INK }}>Invoices and documents</p><ExampleTag /></div>
+                <div className="flex items-center justify-between text-[13px]"><span style={{ color: INK }}>Invoice 30112</span><span className="text-[11px] text-emerald-700 font-semibold">Paid</span></div>
+                <div className="flex items-center justify-between text-[13px] mt-1.5"><span style={{ color: INK }}>Invoice 30188</span><span className="text-[11px] text-amber-700 font-semibold">Due Mar 30</span></div>
+                <p className="text-[11px] text-gray-400 mt-2">Every invoice, PO and certificate for your account, always downloadable.</p>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <div className="space-y-6">
+          <section className={`${cardCls} p-5`}>
+            <h2 className="font-semibold text-[15px] mb-3" style={{ color: INK }}>Getting started</h2>
+            <ol className="space-y-3">
+              {steps.map((s, i) => (
+                <li key={s.t} className="flex gap-3">
+                  <span className={`w-6 h-6 shrink-0 rounded-full grid place-items-center text-[12px] font-bold ${s.done ? 'text-white' : 'text-gray-500 bg-gray-100'}`} style={s.done ? { background: GREEN } : {}}>{s.done ? '✓' : i + 1}</span>
+                  <div className="min-w-0">{s.href ? <Link href={s.href} className="text-[13px] font-semibold hover:underline" style={{ color: INK }}>{s.t}</Link> : <p className="text-[13px] font-semibold" style={{ color: INK }}>{s.t}</p>}<p className="text-[12px] text-gray-500">{s.d}</p></div>
+                </li>
+              ))}
+            </ol>
+          </section>
+          <section className={`${cardCls} p-5`}>
+            <h2 className="font-semibold text-[15px] mb-2" style={{ color: INK }}>Why teams choose us</h2>
+            <ul className="space-y-2 text-[13px] text-gray-600">
+              <li>&#127793; Plant-based, compostable products made in Santa Ana, California</li>
+              <li>&#9989; BPI certified, T&Uuml;V Austria certified and USDA BioPreferred</li>
+              <li>&#128666; Order status from confirmation to delivery, live</li>
+              <li>&#128172; A dedicated team, one message away</li>
+            </ul>
+          </section>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function Overview() {
   const [orders, setOrders] = useState<any>(null)
   const [quotes, setQuotes] = useState<any[]>([])
@@ -67,6 +173,8 @@ function Overview() {
   const recentShipped = all.filter(o => !o.open).slice(0, 5)
 
   if (loading) return <div className={`${cardCls} p-10 text-center text-sm text-gray-400`}>Loading your account…</div>
+  // A quoted lead: no orders, invoices or order requests yet.
+  if (all.length === 0 && invoices.length === 0 && (orders?.requests || []).length === 0) return <ProspectOverview quotes={quotes} />
 
   return (
     <div className="space-y-6">
