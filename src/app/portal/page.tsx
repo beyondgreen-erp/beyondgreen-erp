@@ -137,10 +137,10 @@ function ProspectOverview({ quotes }: { quotes: any[] }) {
           <section className={`${cardCls} p-5`}>
             <h2 className="font-semibold text-[15px] mb-2" style={{ color: INK }}>Why teams choose us</h2>
             <ul className="space-y-2 text-[13px] text-gray-600">
-              <li>&#127793; Plant-based, compostable products made in Santa Ana, California</li>
-              <li>&#9989; BPI certified, T&Uuml;V Austria certified and USDA BioPreferred</li>
-              <li>&#128666; Order status from confirmation to delivery, live</li>
-              <li>&#128172; A dedicated team, one message away</li>
+              <li>Plant-based, compostable products made in Santa Ana, California</li>
+              <li>BPI certified, T&Uuml;V Austria certified and USDA BioPreferred</li>
+              <li>Order status from confirmation to delivery, live</li>
+              <li>A dedicated team, one message away</li>
             </ul>
           </section>
         </div>
