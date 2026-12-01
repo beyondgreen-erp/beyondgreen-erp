@@ -165,6 +165,7 @@ export default function ClientPortalsAdmin() {
         </div>
         <div className="flex items-center gap-2">
           <button onClick={copyLink} className="text-sm font-semibold rounded-lg px-3 py-2 border border-[#E4E6EE] text-gray-600 hover:bg-gray-50">{copied ? 'Copied ✓' : 'Copy portal link'}</button>
+          {clients.length > 0 && <a href={`/api/portal/impersonate?clientId=${(clients.find(c => c.is_active) || clients[0]).id}`} target="_blank" rel="noreferrer" className="font-semibold rounded-lg px-4 py-2 text-sm border border-[#E4E6EE] bg-white mr-2 hover:bg-gray-50" style={{ color: GREEN }} title="Open the portal as any client, read-only, and switch between accounts">Master view ↗</a>}
           <button onClick={() => openAccount(null)} className="text-white font-semibold rounded-lg px-4 py-2 text-sm shadow-sm hover:opacity-90" style={{ background: GREEN }}>+ Invite client</button>
         </div>
       </div>
