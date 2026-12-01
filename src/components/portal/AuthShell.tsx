@@ -30,8 +30,8 @@ textarea.pa-in{height:auto;padding:12px 16px}
 .pa-orb2{animation-duration:22s;animation-direction:reverse}
 @keyframes paRise{from{opacity:0;transform:translateY(22px)}to{opacity:1;transform:none}}
 .pa-r{animation:paRise .8s cubic-bezier(.2,.7,.2,1) both}.pa-d1{animation-delay:.08s}.pa-d2{animation-delay:.16s}.pa-d3{animation-delay:.24s}
-@keyframes paFade{0%{opacity:0;transform:scale(1.08)}6%{opacity:1}25%{opacity:1}31%{opacity:0;transform:scale(1)}100%{opacity:0}}
-.pa-slide{position:absolute;inset:0;background-size:cover;background-position:center;opacity:0;animation:paFade 24s infinite}
+@keyframes paFade{0%{opacity:0;transform:scale(1.08)}8%{opacity:1}33%{opacity:1}41%{opacity:0;transform:scale(1)}100%{opacity:0}}
+.pa-slide{position:absolute;inset:0;background-size:cover;background-position:center;opacity:0;animation:paFade 18s infinite}
 @keyframes paFloat{0%,100%{transform:translateY(0) rotate(-1.2deg)}50%{transform:translateY(-12px) rotate(1.2deg)}}
 .pa-float{animation:paFloat 7s ease-in-out infinite}
 @keyframes paPulse{0%,100%{box-shadow:0 0 0 0 rgba(123,209,85,.6)}70%{box-shadow:0 0 0 10px rgba(123,209,85,0)}}
@@ -44,7 +44,7 @@ textarea.pa-in{height:auto;padding:12px 16px}
 @media (prefers-reduced-motion:reduce){.pa-orb,.pa-r,.pa-slide,.pa-float,.pa-dot,.pa-bar{animation:none}.pa-slide:first-child{opacity:1}}
 `
 
-const PHOTOS = ['/portal/p1.jpg', '/portal/p2.jpg', '/portal/p3.jpg', '/portal/p4.jpg']
+const PHOTOS = ['/portal/p1.jpg', '/portal/p2.jpg', '/portal/p4.jpg']
 
 function Showcase() {
   return (
