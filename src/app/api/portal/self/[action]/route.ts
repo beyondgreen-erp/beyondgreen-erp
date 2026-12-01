@@ -722,6 +722,14 @@ async function staffAction(action: string, body: any, staff: string): Promise<Ne
     const { data: cust } = await admin.from('customers').select('id, company_name, customer_status, board, is_merged').eq('id', customerId).maybeSingle()
     const cu = cust as any
     if (!cu || cu.is_merged) return bad('Customer not found.')
+    // Leads are invited only once we have sent them a quote, so their quote is waiting in the portal.
+    const isLead = String(cu.board || '').toLowerCase().startsWith('lead') || String(cu.customer_status || '').toLowerCase() === 'lead'
+    const { count: soCount } = await admin.from('sales_orders').select('id', { count: 'exact', head: true }).eq('customer_id', customerId)
+    const prospect = isLead || !soCount
+    if (prospect) {
+      const { count: qCount } = await admin.from('quotations').select('id', { count: 'exact', head: true }).eq('customer_id', customerId).neq('type', 'rfq').not('is_active', 'is', false).in('status', ['Sent', 'Accepted', 'Converted'])
+      if (!qCount) return bad('This lead has no sent quote yet. Send them a quote first, then invite them so it is waiting in their portal.')
+    }
     const { data: ex } = await admin.from('portal_clients').select('id, customer_id').ilike('email', likeExact(email)).maybeSingle()
     let clientId = (ex as any)?.id as string | undefined
     const now = new Date().toISOString()
@@ -736,17 +744,19 @@ async function staffAction(action: string, body: any, staff: string): Promise<Ne
     await admin.from('portal_password_tokens').insert({ token: t, portal_client_id: clientId, expires_at: new Date(Date.now() + 1000 * 60 * 60 * 24 * 7).toISOString() })
     const link = `${PORTAL_URL}/portal/set-password?token=${t}&welcome=1`
     const first = esc(((name || '').trim().split(/\s+/)[0]) || 'there')
-    const sent = await emailClient(email, `Welcome to beyondGREEN, your client portal is ready`,
-      eyebrow('Your client portal')
-      + `<h1 style="margin:0 0 12px;font-size:26px;line-height:1.25;color:#06512f;font-weight:800">Welcome aboard, ${first}! &#127881;</h1>`
-      + `<p style="margin:0 0 6px">Your private beyondGREEN portal for <strong>${esc(cu.company_name)}</strong> is ready. Everything about your account now lives in one place:</p>`
+    const sent = await emailClient(email, prospect ? `Your beyondGREEN quote is ready to review` : `Welcome to beyondGREEN, your client portal is ready`,
+      eyebrow(prospect ? 'Your quote is ready' : 'Your client portal')
+      + `<h1 style="margin:0 0 12px;font-size:26px;line-height:1.25;color:#06512f;font-weight:800">${prospect ? `Hi ${first}, your quote is waiting! &#127881;` : `Welcome aboard, ${first}! &#127881;`}</h1>`
+      + (prospect
+        ? `<p style="margin:0 0 6px">We set up a private beyondGREEN portal for <strong>${esc(cu.company_name)}</strong>. Your quote is inside, ready to review and accept online. Once you order, the same portal gives you:</p>`
+        : `<p style="margin:0 0 6px">Your private beyondGREEN portal for <strong>${esc(cu.company_name)}</strong> is ready. Everything about your account now lives in one place:</p>`)
       + featureGrid([
           ['&#128666;', 'Track every order', 'From confirmation to production to delivery.'],
           ['&#128260;', 'Reorder in a few clicks', 'Your products and pricing, ready to go.'],
           ['&#129534;', 'Quotes and invoices', 'Review quotes and download invoices anytime.'],
           ['&#128197;', 'Book a call', 'Pick a time that works for you.'],
         ])
-      + button(link, 'Set your password')
+      + button(link, prospect ? 'Set your password and see your quote' : 'Set your password')
       + `<p style="margin:0;font-size:12.5px;color:#6b7a71">&#128274; This invitation is just for you and expires in 7 days. Please do not forward it.</p>`,
       { hero: true, preheader: `Your beyondGREEN portal for ${cu.company_name} is ready. Set your password to get started.` })
     if (requestId && isUuid(requestId)) await admin.from('portal_access_requests').update({ status: 'Approved', customer_id: customerId, portal_client_id: clientId, reviewed_by: staff, reviewed_at: now }).eq('id', requestId)
