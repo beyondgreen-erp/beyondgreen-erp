@@ -601,7 +601,7 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
     if (action === 'quote-changes') {
       const msg = str(body.message, 4000)
       if (!msg) return bad('Tell us what you would like changed.')
-      await admin.from('comments').insert({ record_type: 'quotation', record_id: qq.id, author_email: acct.email, content: `Change request from client: ${msg}`, client_visible: true })
+      await admin.from('comments').insert({ record_type: 'quotation', record_id: qq.id, author_email: acct.email, content: `Change request from client: ${msg}`, client_visible: false })
       await notifyTeam({ to: NOTIFY_PROJECTS, from: acct.email, subject: `Quote change request: ${label}`, message: `${company} asked for changes to quote ${qq.quote_number}: ${msg.slice(0, 200)}`, html: `<p style="margin:0 0 6px;font-size:16px;font-weight:700">Quote change request</p><p style="margin:0 0 8px;font-size:14px">${esc(company)} · ${esc(qq.quote_number)}</p><div style="background:#f5f6fa;border-left:3px solid #037f4c;padding:12px 16px;font-size:14px;white-space:pre-wrap">${esc(msg)}</div>`, contextPath: `/sales/quotations?item=${qq.id}`, replyTo: acct.email })
       return J({ ok: true })
     }
@@ -615,7 +615,7 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
     if (!sig) return bad('Type your name to accept.')
     const { error } = await admin.from('quotations').update({ status: 'Accepted', updated_at: new Date().toISOString() }).eq('id', qq.id).eq('status', 'Sent')
     if (error) return bad('Could not accept the quote. Please try again.', 500)
-    await admin.from('comments').insert({ record_type: 'quotation', record_id: qq.id, author_email: acct.email, content: `Accepted online by ${sig} (${acct.email}) on ${new Date().toISOString()}${po ? ` · PO ${po}` : ''}.`, client_visible: true })
+    await admin.from('comments').insert({ record_type: 'quotation', record_id: qq.id, author_email: acct.email, content: `Accepted online by ${sig} (${acct.email}) on ${new Date().toISOString()}${po ? ` · PO ${po}` : ''}.`, client_visible: false })
     await notifyTeam({ to: Array.from(new Set([...NOTIFY_PROJECTS, ...NOTIFY_ORDERS])), from: acct.email, subject: `Quote accepted: ${qq.quote_number} · ${company}`, message: `${company} accepted quote ${qq.quote_number} in the portal${po ? ' (PO ' + po + ')' : ''}. The ERP converts it to a sales order automatically.`, html: `<p style="margin:0 0 6px;font-size:16px;font-weight:700">Quote accepted</p><p style="margin:0;font-size:14px;line-height:1.6"><strong>${esc(company)}</strong> accepted <strong>${esc(qq.quote_number)}</strong>${po ? ` with PO ${esc(po)}` : ''}. Signed: ${esc(sig)}. The ERP auto-converts accepted quotes to a sales order; check the quote for any missing details it is waiting on.</p>`, contextPath: `/sales/quotations?item=${qq.id}`, replyTo: acct.email })
     await emailClient(acct.email, `Quote ${qq.quote_number} accepted`, `<p style="margin:0 0 10px;font-size:17px;font-weight:700">Thank you</p><p style="margin:0 0 8px;font-size:14px;line-height:1.6">You accepted quote <strong>${esc(qq.quote_number)}</strong>. We are turning it into an order now and will confirm the schedule shortly.</p>${button(`${PORTAL_URL}/portal/orders`, 'Track your orders')}`)
     return J({ ok: true })
