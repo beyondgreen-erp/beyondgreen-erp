@@ -170,7 +170,7 @@ export default function ClientPortalsAdmin() {
       </div>
 
       <div className="bg-[#F0FBF5] border border-[#CDE9DA] rounded-lg px-4 py-2.5 mb-4 text-[13px] text-[#0F5132]">
-        To share a project, open a <strong>Sales Order</strong> or <strong>Quote</strong>, turn on <strong>&ldquo;Show in client portal,&rdquo;</strong> and click <strong>Save changes</strong>. It mirrors to that customer&rsquo;s portal automatically — clients see the status and a progress timeline, never pricing or internal notes. Click <strong>Send access</strong> to email a client a secure sign-in link, and <strong>View portal</strong> to see it exactly as they do. Clients are auto-emailed on key milestones (In Production, Shipped, Delivered). Every client email CC&rsquo;s Rudyp@beyondgreenbiotech.com.
+        To share a project, open a <strong>Sales Order</strong> or <strong>Quote</strong>, turn on <strong>&ldquo;Show in client portal,&rdquo;</strong> and click <strong>Save changes</strong>. It mirrors to that customer&rsquo;s portal automatically — clients see the status and a progress timeline, never pricing or internal notes. Click <strong>Send access</strong> to email a client a secure sign-in link, and <strong>View portal</strong> to see it exactly as they do. Clients are auto-emailed on key milestones (In Production, Shipped, Delivered). The portal is invite-only: use <strong>+ Invite client</strong> or approve an <strong>Access request</strong>. Client emails never show team names; replies go to info@byndgrn.com and you get a blind copy.
       </div>
 
       <div className="flex flex-wrap items-center gap-2 mb-4">
