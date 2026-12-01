@@ -36,7 +36,17 @@ function ClientModal({ open, onClose, onSaved, sb, me, editing }: { open: boolea
     e.preventDefault(); setError('')
     if (!form.customer_id) { setError('Link a customer — the portal mirrors that customer’s shared orders and quotes.'); return }
     if (!form.email.trim()) { setError('Email is required.'); return }
-    if (!editing && !form.password.trim()) { setError('Set a password for the new account.'); return }
+    if (!editing) {
+      // New clients are invited: the account is linked + approved and they set their own password from the email.
+      setSaving(true)
+      try {
+        const r = await fetch('/api/portal/self/staff-invite', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ customerId: form.customer_id, email: form.email.trim(), name: form.name.trim() }) })
+        const j = await r.json().catch(() => ({}))
+        if (!r.ok) { setError(j.error || 'Could not send the invitation.'); return }
+        onClose(); onSaved()
+      } finally { setSaving(false) }
+      return
+    }
     if (form.password && form.password.length < 6) { setError('Password must be at least 6 characters.'); return }
     setSaving(true)
     try {
@@ -55,7 +65,7 @@ function ClientModal({ open, onClose, onSaved, sb, me, editing }: { open: boolea
     <div className="fixed inset-0 z-[60] flex items-center justify-center p-4" style={{ background: 'rgba(26,32,53,0.5)' }} >
       <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto">
         <div className="flex items-center justify-between px-6 py-4 text-white rounded-t-2xl" style={{ background: GREEN }}>
-          <h2 className="font-bold text-lg">{editing ? 'Edit client account' : 'New client account'}</h2>
+          <h2 className="font-bold text-lg">{editing ? 'Edit client account' : 'Invite a client'}</h2>
           <button onClick={onClose} className="text-white/80 hover:text-white text-2xl leading-none">&times;</button>
         </div>
         <form onSubmit={save} className="p-6 space-y-4">
@@ -77,9 +87,9 @@ function ClientModal({ open, onClose, onSaved, sb, me, editing }: { open: boolea
             <label className="block"><span className="text-xs font-medium text-gray-600">Contact name</span><input className={inp} value={form.name} onChange={e => setForm((f: any) => ({ ...f, name: e.target.value }))} placeholder="Jane Doe" /></label>
           </div>
           <label className="block"><span className="text-xs font-medium text-gray-600">Login email *</span><input type="email" className={inp} value={form.email} onChange={e => setForm((f: any) => ({ ...f, email: e.target.value }))} placeholder="jane@acme.com" /></label>
-          <label className="block"><span className="text-xs font-medium text-gray-600">{editing ? 'Reset password (leave blank to keep)' : 'Password *'}</span><input className={inp} value={form.password} onChange={e => setForm((f: any) => ({ ...f, password: e.target.value }))} placeholder={editing ? '••••••••' : 'Set a password'} /></label>
+          {editing ? <label className="block"><span className="text-xs font-medium text-gray-600">{editing ? 'Reset password (leave blank to keep)' : 'Password *'}</span><input className={inp} value={form.password} onChange={e => setForm((f: any) => ({ ...f, password: e.target.value }))} placeholder={editing ? '••••••••' : 'Set a password'} /></label> : <p className="text-[12px] text-gray-500 bg-[#F0FBF5] border border-[#CDE9DA] rounded-lg px-3 py-2">They get an invitation email with a secure link to set their own password (valid 7 days). Only invite current clients.</p>}
           <div className="flex gap-2 pt-2 border-t border-gray-100">
-            <button type="submit" disabled={saving} className="flex-1 text-white font-semibold py-2 rounded-lg disabled:opacity-50" style={{ background: GREEN }}>{saving ? 'Saving…' : editing ? 'Save changes' : 'Create account'}</button>
+            <button type="submit" disabled={saving} className="flex-1 text-white font-semibold py-2 rounded-lg disabled:opacity-50" style={{ background: GREEN }}>{saving ? 'Saving…' : editing ? 'Save changes' : 'Send invitation'}</button>
             <button type="button" onClick={onClose} className="flex-1 bg-gray-100 hover:bg-gray-200 text-gray-800 font-medium py-2 rounded-lg">Cancel</button>
           </div>
         </form>
@@ -133,12 +143,12 @@ export default function ClientPortalsAdmin() {
   function copyLink() { navigator.clipboard?.writeText(PORTAL_URL); setCopied(true); setTimeout(() => setCopied(false), 2000) }
   async function sendAccess(c: Client) {
     if (!c.email) { setToast('This client has no email on file.'); setTimeout(() => setToast(''), 4000); return }
-    if (!confirm(`Email portal access to ${c.email}?\n\nThey'll get a secure link to set their password. Rudyp@beyondgreenbiotech.com is CC'd.`)) return
+    if (!confirm(`Email portal access to ${c.email}?\n\nThey'll get a secure link to set their password. You get a blind copy.`)) return
     setSending(c.id)
     try {
       const res = await fetch('/api/portal/send-access', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ clientId: c.id }) })
       const data = await res.json().catch(() => ({}))
-      setToast(res.ok ? `Access email sent to ${c.email} (CC Rudyp)` : (data.error || 'Could not send the email.'))
+      setToast(res.ok ? `Access email sent to ${c.email}` : (data.error || 'Could not send the email.'))
     } catch { setToast('Could not send the email.') } finally { setSending(null); setTimeout(() => setToast(''), 4000) }
   }
   function openAccount(c: Client | null) { setEditing(c); setModalOpen(true) }
@@ -155,7 +165,7 @@ export default function ClientPortalsAdmin() {
         </div>
         <div className="flex items-center gap-2">
           <button onClick={copyLink} className="text-sm font-semibold rounded-lg px-3 py-2 border border-[#E4E6EE] text-gray-600 hover:bg-gray-50">{copied ? 'Copied ✓' : 'Copy portal link'}</button>
-          <button onClick={() => openAccount(null)} className="text-white font-semibold rounded-lg px-4 py-2 text-sm shadow-sm hover:opacity-90" style={{ background: GREEN }}>+ New client</button>
+          <button onClick={() => openAccount(null)} className="text-white font-semibold rounded-lg px-4 py-2 text-sm shadow-sm hover:opacity-90" style={{ background: GREEN }}>+ Invite client</button>
         </div>
       </div>
 
@@ -166,7 +176,7 @@ export default function ClientPortalsAdmin() {
       <div className="flex flex-wrap items-center gap-2 mb-4">
         <button onClick={() => setTab('clients')} className={`text-sm font-semibold rounded-lg px-3 py-1.5 ${tab === 'clients' ? 'text-white' : 'text-gray-500 bg-white border border-[#E4E6EE]'}`} style={tab === 'clients' ? { background: GREEN } : {}}>Accounts</button>
         <button onClick={() => setTab('messages')} className={`text-sm font-semibold rounded-lg px-3 py-1.5 flex items-center gap-1.5 ${tab === 'messages' ? 'text-white' : 'text-gray-500 bg-white border border-[#E4E6EE]'}`} style={tab === 'messages' ? { background: GREEN } : {}}>Messages {unread > 0 && <span className="bg-red-500 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full">{unread}</span>}</button>
-        {([['signups', 'Sign-ups', opsCounts.signups], ['orders', 'Portal orders', opsCounts.orders], ['calls', 'Calls', opsCounts.calls], ['docs', 'Shared docs', 0]] as const).map(([k, label, n]) => (
+        {([['signups', 'Access requests', opsCounts.signups], ['orders', 'Portal orders', opsCounts.orders], ['calls', 'Calls', opsCounts.calls], ['docs', 'Shared docs', 0]] as const).map(([k, label, n]) => (
           <button key={k} onClick={() => setTab(k)} className={`text-sm font-semibold rounded-lg px-3 py-1.5 flex items-center gap-1.5 ${tab === k ? 'text-white' : 'text-gray-500 bg-white border border-[#E4E6EE]'}`} style={tab === k ? { background: GREEN } : {}}>{label} {n > 0 && <span className="bg-red-500 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full">{n}</span>}</button>
         ))}
       </div>
