@@ -110,7 +110,7 @@ function AccountBody() {
                 <p className="text-sm font-semibold" style={{ color: INK }}>{s.slot}</p>
                 <p className="text-[11px] text-gray-500 mb-2">{s.hint}</p>
                 <FileDrop kind="onboarding" label="Upload" onUploaded={f => set('files', [...(ob.files || []), { ...f, slot: s.slot }])} />
-                {mine.map((f: any) => <p key={f.path} className="text-xs mt-1">📎 {f.name} <button onClick={() => set('files', (ob.files || []).filter((x: any) => x.path !== f.path))} className="text-gray-400 hover:text-red-500 ml-1">remove</button></p>)}
+                {mine.map((f: any) => <p key={f.path} className="text-xs mt-1"> {f.name} <button onClick={() => set('files', (ob.files || []).filter((x: any) => x.path !== f.path))} className="text-gray-400 hover:text-red-500 ml-1">remove</button></p>)}
               </div>
             )
           })}
