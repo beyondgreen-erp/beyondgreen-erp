@@ -103,15 +103,15 @@ function NewOrder({ catalog, prefill, onDone, onCancel }: { catalog: any; prefil
       <div className="flex items-center justify-between"><h2 className="text-lg font-bold" style={{ color: INK }}>New order</h2><button onClick={onCancel} className="text-sm text-gray-400 hover:text-gray-600">Close</button></div>
 
       <section>
-        <p className={labelCls}>Items you buy</p>
-        {items.length === 0 ? <p className="text-sm text-gray-500">No order history yet. Search below, or just attach your PO.</p> : (
+        <p className={labelCls}>Your products</p>
+        {items.length === 0 ? <p className="text-sm text-gray-500">No products on your account yet. Attach your PO below and we will set up your items.</p> : (
           <div className="divide-y divide-[#F1F3F9] border border-[#EEF0F4] rounded-xl">
             {items.map((i: any) => (
               <div key={key(i)} className="flex items-center gap-3 px-3 py-2.5">
                 {i.image ? <img src={i.image} alt="" className="w-10 h-10 rounded-lg object-contain bg-[#F7F8FA] shrink-0" /> : <span className="w-10 h-10 rounded-lg bg-[#F1F5F2] shrink-0" />}
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-semibold truncate" style={{ color: INK }}>{i.name || i.description}</p>
-                  <p className="text-[11px] text-gray-500">{i.sku}{i.case_qty ? ` · ${qty(i.case_qty)}/case` : ''} · last ordered {fmtDate(i.last_ordered)}{i.last_qty ? ` (${qty(i.last_qty)} ${i.unit || ''})` : ''}{i.last_price != null ? ` · ${money(i.last_price)}/${(i.unit || 'unit').toLowerCase()}` : ''}{i.discontinued ? ' · discontinued' : ''}</p>
+                  <p className="text-[11px] text-gray-500">{i.sku}{i.case_qty ? ` · ${qty(i.case_qty)}/case` : ''} · {i.last_ordered ? `last ordered ${fmtDate(i.last_ordered)}` : `quoted ${fmtDate(i.quoted_on)}`}{i.last_qty ? ` (${qty(i.last_qty)} ${i.unit || ''})` : ''}{i.last_price != null ? ` · ${money(i.last_price)}/${(i.unit || 'unit').toLowerCase()}` : ''}{i.discontinued ? ' · discontinued' : ''}</p>
                 </div>
                 <input inputMode="numeric" placeholder="Qty" className="w-20 border border-[#E4E6EE] rounded-lg px-2 py-1.5 text-sm text-right" value={inCart(i)?.quantity || ''} onChange={e => setQty(i, e.target.value.replace(/[^0-9.]/g, ''))} />
                 <span className="w-10 text-[11px] text-gray-400">{i.unit || ''}</span>
@@ -122,8 +122,8 @@ function NewOrder({ catalog, prefill, onDone, onCancel }: { catalog: any; prefil
       </section>
 
       <section>
-        <p className={labelCls}>Add another product</p>
-        <input className={inputCls} placeholder="Search by name or SKU (e.g. fork, jumbo straw, 13 gallon)" value={q} onChange={e => setQ(e.target.value)} />
+        <p className={labelCls}>Search your products</p>
+        <input className={inputCls} placeholder="Search your products by name or SKU" value={q} onChange={e => setQ(e.target.value)} />
         {search.length > 0 && (
           <div className="mt-2 divide-y divide-[#F1F3F9] border border-[#EEF0F4] rounded-xl max-h-72 overflow-auto">
             {search.map((i: any) => (
@@ -179,6 +179,12 @@ function OrdersBody() {
   }, [])
   useEffect(() => { load() }, [load])
   useEffect(() => { if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('new') === '1') setOrdering([]) }, [])
+  // Reorder link from the overview: /portal/orders?reorder=<sales order id>
+  useEffect(() => {
+    const id = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('reorder') : null
+    const o = id ? (data?.orders || []).find((x: any) => x.id === id) : null
+    if (o && o.lines?.length) setOrdering(o.lines.map((l: any) => ({ product_id: l.product_id || null, sku: l.sku, description: l.description, unit: l.unit, last_price: l.unit_price, quantity: l.quantity })))
+  }, [data])
 
   const open = useMemo(() => (data?.orders || []).filter((o: any) => o.open), [data])
   const closed = useMemo(() => (data?.orders || []).filter((o: any) => !o.open), [data])
