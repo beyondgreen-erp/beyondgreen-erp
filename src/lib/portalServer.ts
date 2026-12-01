@@ -11,7 +11,7 @@ import { randomUUID } from 'crypto'
 export const STAFF_DOMAINS = ['beyondgreenbiotech.com', 'byndgrn.com']
 export const COOKIE = 'bg_portal'
 export const SITE = process.env.NEXT_PUBLIC_SITE_URL || 'https://beyondgreen-erp.vercel.app'
-export const PORTAL_URL = process.env.NEXT_PUBLIC_PORTAL_URL || 'https://byndgrn-portal.vercel.app'
+export const PORTAL_URL = 'https://portal.byndgrn.com'
 export const RESEND_API_KEY = process.env.RESEND_API_KEY
 export const FROM_EMAIL = process.env.FROM_EMAIL || 'erp@beyondgreenbiotech.com'
 export const NOTIFY = 'Rudyp@beyondgreenbiotech.com'
