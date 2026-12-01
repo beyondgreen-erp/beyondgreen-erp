@@ -74,7 +74,7 @@ function NewProject({ onDone, onCancel }: { onDone: (n: string, wantCall: boolea
       <section>
         <p className={labelCls}>Files (artwork, drawings, specs, photos of samples)</p>
         <FileDrop kind="project" onUploaded={fl => setFiles(fs => [...fs, fl])} />
-        {files.length > 0 && <ul className="mt-2 text-sm space-y-1">{files.map((fl, i) => <li key={fl.path}>📎 {fl.name} <button onClick={() => setFiles(fs => fs.filter((_, j) => j !== i))} className="ml-1 text-xs text-gray-400 hover:text-red-500">remove</button></li>)}</ul>}
+        {files.length > 0 && <ul className="mt-2 text-sm space-y-1">{files.map((fl, i) => <li key={fl.path}> {fl.name} <button onClick={() => setFiles(fs => fs.filter((_, j) => j !== i))} className="ml-1 text-xs text-gray-400 hover:text-red-500">remove</button></li>)}</ul>}
       </section>
 
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.want_call} onChange={e => set('want_call', e.target.checked)} className="w-4 h-4 accent-[#037f4c]" /> Book a kickoff call with our team after submitting</label>
@@ -116,7 +116,7 @@ function ProjectsBody() {
           <details className="mt-2">
             <summary className="text-xs font-semibold cursor-pointer" style={{ color: GREEN }}>Details{p.files.length ? ` and ${p.files.length} file${p.files.length === 1 ? '' : 's'}` : ''}</summary>
             {p.details && <pre className="mt-2 whitespace-pre-wrap text-xs text-gray-600 font-sans leading-relaxed">{p.details}</pre>}
-            {p.files.length > 0 && <ul className="mt-2 text-sm space-y-1">{p.files.map((f: any, i: number) => <li key={i}>{f.url ? <a href={f.url} target="_blank" rel="noreferrer" className="hover:underline" style={{ color: GREEN }}>📎 {f.name}</a> : <span>📎 {f.name}</span>}</li>)}</ul>}
+            {p.files.length > 0 && <ul className="mt-2 text-sm space-y-1">{p.files.map((f: any, i: number) => <li key={i}>{f.url ? <a href={f.url} target="_blank" rel="noreferrer" className="hover:underline" style={{ color: GREEN }}> {f.name}</a> : <span> {f.name}</span>}</li>)}</ul>}
           </details>
           <div className="flex flex-wrap gap-2 mt-3">
             {p.quotes.length > 0 && <Link href="/portal/quotes" className={btnCls} style={{ background: GREEN }}>View quote{p.quotes.length > 1 ? 's' : ''}</Link>}
