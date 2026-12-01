@@ -44,6 +44,7 @@ export interface PortalAccount {
   approved_at: string | null
   onboarding: any
   onboarding_submitted_at: string | null
+  preview_by?: string | null
 }
 
 const ACCOUNT_COLS = 'id, customer_id, name, company_name, email, phone, title, signup_source, email_verified_at, approved_at, onboarding, onboarding_submitted_at, is_active'
@@ -51,14 +52,15 @@ const ACCOUNT_COLS = 'id, customer_id, name, company_name, email, phone, title, 
 export async function accountFromRequest(req: NextRequest): Promise<PortalAccount | null> {
   const token = req.cookies.get(COOKIE)?.value
   if (!token) return null
-  const { data: sess } = await admin.from('portal_sessions').select('portal_client_id, expires_at').eq('token', token).maybeSingle()
+  const { data: sess } = await admin.from('portal_sessions').select('portal_client_id, expires_at, preview_by').eq('token', token).maybeSingle()
   if (!sess) return null
   if (new Date((sess as any).expires_at).getTime() < Date.now()) return null
   const { data: c } = await admin.from('portal_clients').select(ACCOUNT_COLS).eq('id', (sess as any).portal_client_id).maybeSingle()
-  if (!c || !(c as any).is_active) return null
-  // Invite-only: an account must be approved and linked to an ERP customer to see anything.
-  if (!(c as any).approved_at || !(c as any).customer_id) return null
-  return c as any
+  if (!c) return null
+  const preview_by = ((sess as any).preview_by as string | null) || null
+  // Staff preview may open any account read-only; clients must be active, approved and linked.
+  if (!preview_by && (!(c as any).is_active || !(c as any).approved_at || !(c as any).customer_id)) return null
+  return { ...(c as any), preview_by }
 }
 
 export async function staffEmail(req: NextRequest): Promise<string | null> {
