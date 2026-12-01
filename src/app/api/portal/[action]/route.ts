@@ -3,7 +3,7 @@ import { createClient } from '@supabase/supabase-js'
 import { createServerClient } from '@supabase/ssr'
 import crypto from 'crypto'
 import { clientStage, type StageTone } from '@/lib/portalStages'
-import { likeExact } from '@/lib/portalServer'
+import { likeExact, shell } from '@/lib/portalServer'
 
 const STAFF_DOMAINS = ['beyondgreenbiotech.com', 'byndgrn.com']
 
@@ -100,13 +100,6 @@ async function ownsRecord(client: PortalClient, rt: string, rid: string): Promis
 }
 
 // ── Email helpers ─────────────────────────────────────────────
-function shell(inner: string): string {
-  return `<div style="font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:0 auto;border:1px solid #ECEEF3;border-radius:12px;overflow:hidden">`
-    + `<div style="background:#037f4c;padding:16px 22px"><span style="color:#ffffff;font-weight:700;font-size:16px">beyondGREEN</span></div>`
-    + `<div style="padding:22px;color:#1A1D2E">${inner}</div>`
-    + `<div style="padding:0 22px 20px"><p style="margin:0;font-size:12px;color:#9ca3af">beyondGREEN Biotech · This is a private link for your account. Questions? Just reply to this email.</p></div></div>`
-}
-
 // Client-facing email: no team names. Replies go to the shared inbox; the team gets a blind copy.
 async function sendClientEmail(to: string, subject: string, inner: string): Promise<boolean> {
   if (!RESEND_API_KEY || !to) return false
