@@ -245,17 +245,22 @@ export async function GET(req: NextRequest, { params }: { params: { action: stri
   }
 
   if (action === 'documents') {
-    const { data } = await admin.from('portal_shared_documents').select('id, name, category, description, storage_path, url, sort').eq('is_active', true).order('sort', { ascending: true })
-    const docs = []
-    for (const d of (data || []) as any[]) docs.push({ id: d.id, name: d.name, category: d.category, description: d.description, url: d.url || (d.storage_path ? await signedDownload(d.storage_path, 900) : null) })
-    // Compliance packs for every product family this customer has ordered
-    const packs: any[] = []
+    // Only files for this customer: what beyondGREEN shared with them and what they uploaded.
+    // No standard (all-client) documents.
+    const shared: any[] = []; const mine: any[] = []
     if (acct.customer_id) {
-      const fams = new Set<string>()
-      for (const l of await customerLines(acct.customer_id)) { const f = familyOfProduct(l.products || { sku: l.sku, product_name: l.description }); if (f) fams.add(f) }
-      if (fams.size) for (const f of await listFamilies(true)) if (fams.has(f.key)) packs.push({ key: f.key, name: f.name, covers: f.covers, note: f.note, documents: f.documents, on_request: f.on_request, url: `/api/portal/self/pack?family=${encodeURIComponent(f.key)}` })
+      const { data } = await admin.from('portal_shared_documents').select('id, name, category, description, storage_path, url, uploaded_by_client, created_at').eq('customer_id', acct.customer_id).eq('is_active', true).order('created_at', { ascending: false })
+      for (const d of (data || []) as any[]) {
+        const row = { id: d.id, name: d.name, category: d.category, description: d.description, date: d.created_at, url: d.url || (d.storage_path ? await signedDownload(d.storage_path, 900) : null) }
+        if (d.uploaded_by_client) mine.push(row); else shared.push(row)
+      }
     }
-    return J({ documents: docs, packs })
+    // Files this client attached elsewhere in the portal (onboarding, projects, order POs).
+    const { data: fa } = await admin.from('file_attachments').select('id, file_name, storage_path, record_type, created_at').ilike('uploaded_by', likeExact(acct.email)).in('record_type', ['customers', 'quotation_art']).order('created_at', { ascending: false }).limit(100)
+    for (const f of (fa || []) as any[]) mine.push({ id: f.id, name: f.file_name, category: f.record_type === 'customers' ? 'Onboarding' : 'Project file', date: f.created_at, url: f.storage_path ? await signedDownload(f.storage_path, 900) : null })
+    const { data: po } = await admin.from('portal_order_requests').select('id, request_number, po_file_name, po_storage_path, created_at').eq('portal_client_id', acct.id).not('po_storage_path', 'is', null).order('created_at', { ascending: false }).limit(100)
+    for (const r of (po || []) as any[]) mine.push({ id: r.id, name: r.po_file_name || 'Purchase order', category: `PO for ${r.request_number}`, date: r.created_at, url: await signedDownload(r.po_storage_path, 900) })
+    return J({ shared, mine })
   }
 
   if (action === 'pack') {
@@ -451,7 +456,7 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
   const approved = !!acct.approved_at && !!acct.customer_id
 
   if (action === 'upload-url') {
-    const kind = ['onboarding', 'po', 'project'].includes(body.kind) ? body.kind : null
+    const kind = ['onboarding', 'po', 'project', 'document'].includes(body.kind) ? body.kind : null
     const name = safeFileName(body.name)
     if (!kind) return bad('Unknown upload type.')
     if (!name) return bad('That file type is not supported. Use PDF, images, AI/EPS/SVG, CAD, Office files or ZIP.')
@@ -460,6 +465,20 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
     const up = await signedUpload(path)
     if (!up) return bad('Upload is unavailable right now. Please try again.', 500)
     return J({ ok: true, url: up.url, path: up.path, name })
+  }
+
+  // Client uploads a document to their Documents page. Saved to their customer only; the account's team is emailed.
+  if (action === 'document-add') {
+    const path = str(body.path, 400); const name = str(body.name, 160) || 'Document'
+    if (!acct.customer_id) return bad('Your account is not linked yet.')
+    if (!path.startsWith(`portal/${acct.id}/document/`)) return bad('Upload not found.')
+    if (!(await objectExists(path))) return bad('Upload not found. Please try again.')
+    const { error } = await admin.from('portal_shared_documents').insert({ customer_id: acct.customer_id, name, category: str(body.category, 60) || 'Uploaded by you', description: str(body.description, 300) || null, storage_path: path, uploaded_by_client: true, created_by: acct.email, is_active: true, sort: 100 })
+    if (error) return bad('Could not save the document.', 500)
+    const { data: pc } = await admin.from('portal_clients').select('notify_emails').eq('id', acct.id).maybeSingle()
+    const to = (((pc as any)?.notify_emails || []) as string[]).filter(e => /@/.test(e))
+    await notifyTeam({ to: to.length ? to : [NOTIFY], from: acct.email, subject: `Document uploaded: ${company}`, message: `${company} uploaded ${name} in the client portal.`, html: `<p style="margin:0 0 6px;font-size:16px;font-weight:700">New document from ${esc(company)}</p><p style="margin:0;font-size:14px">${esc(acct.name || acct.email)} uploaded <strong>${esc(name)}</strong> to their portal Documents.</p>`, contextPath: '/bizdev/client-portals?tab=docs', replyTo: acct.email })
+    return J({ ok: true })
   }
 
   if (action === 'onboarding-save') {
