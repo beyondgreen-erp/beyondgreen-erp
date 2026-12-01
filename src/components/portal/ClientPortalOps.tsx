@@ -134,7 +134,8 @@ function Signups({ sb, toast }: { sb: Sb; toast: (m: string) => void }) {
     if (ids.length) { const { data: cs } = await sb.from('customers').select('id, company_name, customer_status, lead_source').in('id', ids); const m: any = {}; (cs || []).forEach((c: any) => { m[c.id] = c }); setCustMap(m) }
   }, [sb])
   useEffect(() => { load() }, [load])
-  const shown = rows.filter(r => filter === 'all' || !r.approved_at)
+  // Invite-only: old self sign-ups are switched off and moved to Access requests, so only show live accounts.
+  const shown = rows.filter(r => r.is_active && (filter === 'all' || !r.approved_at))
 
   async function approve(r: any, yes = true) {
     setBusy(r.id); const { ok, data } = await post('staff-approve', { clientId: r.id, approve: yes }); setBusy(null)
@@ -153,7 +154,7 @@ function Signups({ sb, toast }: { sb: Sb; toast: (m: string) => void }) {
     <div className="space-y-3">
       <AccessRequests sb={sb} toast={toast} />
       <h3 className="font-bold text-[#1A1D2E]">Portal accounts</h3>
-      <div className="flex gap-2">{(['pending', 'all'] as const).map(f => <button key={f} onClick={() => setFilter(f)} className={`text-xs font-semibold rounded-lg px-3 py-1.5 ${filter === f ? 'text-white' : 'bg-white border border-[#E4E6EE] text-gray-500'}`} style={filter === f ? { background: GREEN } : {}}>{f === 'pending' ? `Needs approval (${rows.filter(r => !r.approved_at).length})` : `All accounts (${rows.length})`}</button>)}</div>
+      <div className="flex gap-2">{(['pending', 'all'] as const).map(f => <button key={f} onClick={() => setFilter(f)} className={`text-xs font-semibold rounded-lg px-3 py-1.5 ${filter === f ? 'text-white' : 'bg-white border border-[#E4E6EE] text-gray-500'}`} style={filter === f ? { background: GREEN } : {}}>{f === 'pending' ? `Needs approval (${rows.filter(r => r.is_active && !r.approved_at).length})` : `All active accounts (${rows.filter(r => r.is_active).length})`}</button>)}</div>
       {shown.length === 0 && <div className={`${card} p-8 text-center text-sm text-gray-400`}>No accounts waiting for approval.</div>}
       {shown.map(r => {
         const c = r.customer_id ? custMap[r.customer_id] : null
