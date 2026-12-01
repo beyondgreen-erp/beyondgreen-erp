@@ -290,45 +290,77 @@ function Calls({ sb, toast }: { sb: Sb; toast: (m: string) => void }) {
 }
 
 function Docs({ sb, toast, me }: { sb: Sb; toast: (m: string) => void; me: string }) {
+  // Documents are per customer: each client sees only what we shared with them and what they uploaded.
   const [rows, setRows] = useState<any[]>([])
-  const [f, setF] = useState<any>({ name: '', category: 'Company', description: '', url: '' })
+  const [accounts, setAccounts] = useState<{ customer_id: string; label: string }[]>([])
+  const [filter, setFilter] = useState('')
+  const [f, setF] = useState<any>({ customer_id: '', name: '', category: 'Company', description: '', url: '' })
   const [file, setFile] = useState<File | null>(null)
   const [busy, setBusy] = useState(false)
-  const load = useCallback(async () => { const { data } = await sb.from('portal_shared_documents').select('*').order('sort').order('created_at'); setRows(data || []) }, [sb])
+  const load = useCallback(async () => {
+    const [{ data: d }, { data: pc }] = await Promise.all([
+      sb.from('portal_shared_documents').select('*').not('customer_id', 'is', null).order('created_at', { ascending: false }),
+      sb.from('portal_clients').select('customer_id, company_name, name, is_active').not('customer_id', 'is', null),
+    ])
+    setRows(d || [])
+    const seen = new Map<string, string>()
+    ;((pc as any[]) || []).forEach(c => { if (!seen.has(c.customer_id)) seen.set(c.customer_id, c.company_name || c.name || 'Client') })
+    setAccounts(Array.from(seen, ([customer_id, label]) => ({ customer_id, label })).sort((x, y) => x.label.localeCompare(y.label)))
+  }, [sb])
   useEffect(() => { load() }, [load])
+  const labelOf = (id: string) => accounts.find(a => a.customer_id === id)?.label || 'Client'
   async function add() {
+    if (!f.customer_id) { toast('Pick the client this document is for.'); return }
     if (!f.name.trim() || (!file && !f.url.trim())) { toast('Add a name and a file or link.'); return }
     setBusy(true)
     try {
       let storage_path: string | null = null
       if (file) {
-        storage_path = `portal-shared/${Date.now()}_${file.name.replace(/[^A-Za-z0-9._-]+/g, '_')}`
+        storage_path = `portal-shared/${f.customer_id}/${Date.now()}_${file.name.replace(/[^A-Za-z0-9._-]+/g, '_')}`
         const { error } = await sb.storage.from('erp-files').upload(storage_path, file, { upsert: false, contentType: file.type || 'application/octet-stream' })
         if (error) { toast('Upload failed: ' + error.message); return }
       }
-      const { error } = await sb.from('portal_shared_documents').insert({ name: f.name.trim(), category: f.category, description: f.description.trim() || null, url: file ? null : f.url.trim(), storage_path, created_by: me, sort: 100 })
+      const { error } = await sb.from('portal_shared_documents').insert({ customer_id: f.customer_id, name: f.name.trim(), category: f.category, description: f.description.trim() || null, url: file ? null : f.url.trim(), storage_path, created_by: me, sort: 100 })
       if (error) { toast(error.message); return }
-      setF({ name: '', category: 'Company', description: '', url: '' }); setFile(null); load(); toast('Shared with all portal clients.')
+      toast(`Shared with ${labelOf(f.customer_id)} only.`)
+      setF({ ...f, name: '', description: '', url: '' }); setFile(null); load()
     } finally { setBusy(false) }
   }
   async function toggle(d: any) { await sb.from('portal_shared_documents').update({ is_active: !d.is_active }).eq('id', d.id); load() }
+  async function open(d: any) {
+    if (d.url) { window.open(d.url, '_blank'); return }
+    const { data } = await sb.storage.from('erp-files').createSignedUrl(d.storage_path, 600)
+    if (data?.signedUrl) window.open(data.signedUrl, '_blank'); else toast('Could not open the file.')
+  }
+  const shown = rows.filter(r => !filter || r.customer_id === filter)
   return (
     <div className="space-y-3">
       <div className={`${card} p-4 space-y-2`}>
-        <p className="text-sm font-bold text-[#1A1D2E]">Share a document with every portal client</p>
-        <p className="text-xs text-gray-500">W-9, certificate of insurance, certificates, SDS, PFAS statement, spec sheets: clients download these for vendor setup instead of emailing us.</p>
+        <p className="text-sm font-bold text-[#1A1D2E]">Share a document with one client</p>
+        <p className="text-xs text-gray-500">Only that client sees it in their portal. Nothing here is shared with every client.</p>
         <div className="grid sm:grid-cols-3 gap-2">
-          <input className={inp} placeholder="Name (e.g. W-9 2026)" value={f.name} onChange={e => setF({ ...f, name: e.target.value })} />
-          <select className={inp} value={f.category} onChange={e => setF({ ...f, category: e.target.value })}>{['Company', 'Certifications', 'Spec sheets', 'Forms'].map(c => <option key={c}>{c}</option>)}</select>
+          <select className={inp} value={f.customer_id} onChange={e => setF({ ...f, customer_id: e.target.value })}><option value="">Client…</option>{accounts.map(a => <option key={a.customer_id} value={a.customer_id}>{a.label}</option>)}</select>
+          <input className={inp} placeholder="Name (e.g. Signed price agreement)" value={f.name} onChange={e => setF({ ...f, name: e.target.value })} />
+          <select className={inp} value={f.category} onChange={e => setF({ ...f, category: e.target.value })}>{['Company', 'Certifications', 'Spec sheets', 'Forms', 'Agreements', 'Artwork'].map(c => <option key={c}>{c}</option>)}</select>
           <input className={inp} placeholder="Short description" value={f.description} onChange={e => setF({ ...f, description: e.target.value })} />
-          <input type="file" className="text-xs sm:col-span-2" onChange={e => setFile(e.target.files?.[0] || null)} />
+          <input type="file" className="text-xs" onChange={e => setFile(e.target.files?.[0] || null)} />
           <input className={inp} placeholder="…or a link" value={f.url} onChange={e => setF({ ...f, url: e.target.value })} disabled={!!file} />
         </div>
-        <div className="flex justify-end"><button onClick={add} disabled={busy} className="text-sm font-semibold rounded-lg px-4 py-2 text-white disabled:opacity-50" style={{ background: GREEN }}>{busy ? 'Saving…' : 'Share'}</button></div>
+        <div className="flex justify-end"><button onClick={add} disabled={busy} className="text-sm font-semibold rounded-lg px-4 py-2 text-white disabled:opacity-50" style={{ background: GREEN }}>{busy ? 'Saving…' : 'Share with client'}</button></div>
       </div>
+      <div className="flex items-center gap-2"><span className="text-xs text-gray-500">Show</span><select className={`${inp} max-w-xs`} value={filter} onChange={e => setFilter(e.target.value)}><option value="">All clients</option>{accounts.map(a => <option key={a.customer_id} value={a.customer_id}>{a.label}</option>)}</select></div>
       <div className={`${card} divide-y divide-[#F1F3F9]`}>
-        {rows.map(d => <div key={d.id} className="flex items-center gap-3 px-4 py-2.5"><div className="min-w-0 flex-1"><p className={`text-sm font-semibold ${d.is_active ? 'text-[#1A1D2E]' : 'text-gray-400 line-through'}`}>{d.name}</p><p className="text-[11px] text-gray-400">{d.category}{d.description ? ' · ' + d.description : ''}{d.url ? ' · link' : ' · file'}</p></div><button onClick={() => toggle(d)} className="text-xs font-semibold text-gray-500 hover:underline">{d.is_active ? 'Hide' : 'Show'}</button></div>)}
-        {rows.length === 0 && <p className="px-4 py-6 text-center text-sm text-gray-400">Nothing shared yet.</p>}
+        {shown.map(d => (
+          <div key={d.id} className="flex items-center gap-3 px-4 py-2.5">
+            <div className="min-w-0 flex-1">
+              <p className={`text-sm font-semibold ${d.is_active ? 'text-[#1A1D2E]' : 'text-gray-400 line-through'}`}>{d.name}</p>
+              <p className="text-[11px] text-gray-400">{labelOf(d.customer_id)} · {d.uploaded_by_client ? <span className="text-amber-600 font-semibold">uploaded by client</span> : 'shared by us'} · {d.category}{d.description ? ' · ' + d.description : ''}</p>
+            </div>
+            <button onClick={() => open(d)} className="text-xs font-semibold hover:underline" style={{ color: GREEN }}>Open</button>
+            <button onClick={() => toggle(d)} className="text-xs font-semibold text-gray-500 hover:underline">{d.is_active ? 'Hide' : 'Show'}</button>
+          </div>
+        ))}
+        {shown.length === 0 && <p className="px-4 py-6 text-center text-sm text-gray-400">No documents yet.</p>}
       </div>
     </div>
   )

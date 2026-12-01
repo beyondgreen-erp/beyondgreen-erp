@@ -26,7 +26,7 @@ export async function api(path: string, body?: any): Promise<{ ok: boolean; stat
 }
 
 // Upload straight to storage with a one-time signed URL (no size limit from the app server).
-export async function uploadFile(kind: 'onboarding' | 'po' | 'project', file: File): Promise<{ path: string; name: string }> {
+export async function uploadFile(kind: 'onboarding' | 'po' | 'project' | 'document', file: File): Promise<{ path: string; name: string }> {
   const { ok, data } = await api('upload-url', { kind, name: file.name, size: file.size })
   if (!ok) throw new Error(data.error || 'Upload failed.')
   const form = new FormData()
