@@ -149,7 +149,7 @@ function NewOrder({ catalog, prefill, onDone, onCancel }: { catalog: any; prefil
         <label className="block"><span className={labelCls}>Requested ship date</span><input type="date" className={inputCls} value={shipDate} onChange={e => setShipDate(e.target.value)} min={new Date().toISOString().slice(0, 10)} /></label>
         <div className="sm:col-span-2">
           <span className={labelCls}>Attach your PO (optional)</span>
-          {poFile ? <p className="text-sm">📄 {poFile.name} <button onClick={() => setPoFile(null)} className="ml-2 text-xs text-gray-400 hover:text-red-500">remove</button></p> : <FileDrop kind="po" multiple={false} label="Drop your PO or tap to upload" onUploaded={f => setPoFile(f)} />}
+          {poFile ? <p className="text-sm"> {poFile.name} <button onClick={() => setPoFile(null)} className="ml-2 text-xs text-gray-400 hover:text-red-500">remove</button></p> : <FileDrop kind="po" multiple={false} label="Drop your PO or tap to upload" onUploaded={f => setPoFile(f)} />}
         </div>
         <label className="block sm:col-span-2"><span className={labelCls}>Ship to</span><textarea rows={2} className={inputCls} value={shipTo} onChange={e => setShipTo(e.target.value)} /></label>
         <label className="block sm:col-span-2"><span className={labelCls}>Delivery requirements</span><input className={inputCls} placeholder="Receiving hours, liftgate, appointment, dock…" value={delivery} onChange={e => setDelivery(e.target.value)} /></label>
