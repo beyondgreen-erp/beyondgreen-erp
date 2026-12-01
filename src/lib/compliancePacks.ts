@@ -111,13 +111,16 @@ function coverPdf(f: any, included: any[], onRequest: string[]): Uint8Array {
       doc.text(r.lines, M + PAD, cy, { lineHeightFactor: 1.4 })
       cy += r.lines.length * sz * 1.4 + (r.gap ?? 4)
     }
-    y += height + 12
+    y += height + 10
   }
   const fmt = (d: string) => new Date(d + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
 
   header(true)
-  card('Items covered', [{ text: f.covers || f.name, weight: 'semibold' }])
-  if (f.note) card('Read first', [{ text: f.note }])
+  // One card for the items and the read-first note keeps most packs on a single page.
+  card(f.note ? 'Items covered: read first' : 'Items covered', [
+    { text: f.covers || f.name, weight: 'semibold', gap: f.note ? 4 : undefined },
+    ...(f.note ? [{ text: f.note }] : []),
+  ])
   card('In this pack', included.length
     ? included.flatMap((d, i) => [
         { text: `${String(i + 1).padStart(2, '0')}  ${d.label}`, weight: 'semibold' as const, gap: 1 },
@@ -128,7 +131,7 @@ function coverPdf(f: any, included: any[], onRequest: string[]): Uint8Array {
   card('How to use these documents', [
     { text: 'A certification applies only to the exact items and SKUs listed on that certificate. Please check the item list on each certificate before you use a certification mark or claim on your packaging, website or bid.' },
     { text: `Verify our BPI listings at ${BPI_DIRECTORY}`, size: 8.5, color: MUTED, gap: 8 },
-    { text: 'beyondGREEN biotech, Inc. makes plant-based foodservice and film products in Santa Ana, California, as an alternative to petroleum-based plastics. Questions about this pack: info@byndgrn.com or (866) 364-9466.', size: 8.5, color: MUTED },
+    { text: 'Questions about this pack: info@byndgrn.com or (866) 364-9466.', size: 8.5, color: MUTED },
   ])
   footer()
   return new Uint8Array(doc.output('arraybuffer') as ArrayBuffer)
