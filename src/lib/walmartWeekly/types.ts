@@ -88,7 +88,7 @@ export interface Results {
   prodDays: ProdDay[]
   prodWeeks: { wk: number; span: string; dates: string; srp: number; days: number; units: number; ordered: number | null }[]
   prodWindow: { from: string; to: string; units: BySku; total: number }
-  position: { opening: BySku; production: BySku; shipping: BySku; closing: BySku; openingTotal: number; productionTotal: number; shippingTotal: number; closingTotal: number }
+  position: { opening: BySku; production: BySku; shipping: BySku; closing: BySku; openingTotal: number; productionTotal: number; shippingTotal: number; closingTotal: number; weeks: number[]; priorOrderWeek: number }
   requirement: { sku: Sku; usw: number; storesNow: number; avgWeek: number; req3: number; position: number; vsReq: number; weeksSupply: number | null; spAvg: number; req3Sp: number; storesAfter: number; req3After: number; build: number }[]
   reqTotals: { req3: number; spAvg: number; req3Sp: number; req3After: number; build: number; weeksSupply: number | null; weeksSupplySp: number | null }
   forecast: { rows: ForecastRow[]; manual: Record<string, Partial<BySku>>; manualTotal: number; totalUnits: number; window: string[]; spAvg: BySku; spAvgTotal: number; runDate: string | null; planTotal: Partial<BySku>; batchName: string | null }

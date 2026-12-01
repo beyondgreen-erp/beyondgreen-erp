@@ -87,7 +87,9 @@ export function compute(m: ModelInput): Results {
   for (const e of m.production) { const d = dayMap.get(e.date) || { date: e.date, wk: fiscalWeek(e.date).abs, srp: zeroBySku(), tot: 0 }; d.srp[e.sku] += e.srp; d.tot += e.srp; dayMap.set(e.date, d) }
   const prodDays = Array.from(dayMap.values()).sort((a, b) => a.date.localeCompare(b.date))
   const prodWeeks: Results['prodWeeks'] = []
-  for (const wk of [cur.abs - 2, cur.abs - 1, cur.abs]) {
+  const priorOW = I.priorReportDate ? fiscalWeek(lastThursday(I.priorReportDate)).abs : orderWeek - 1
+  const firstPW = Math.min(cur.abs - 2, priorOW + 1)
+  for (let wk = firstPW; wk <= cur.abs; wk++) {
     const ds = prodDays.filter(d => d.wk === wk)
     const ordered = weeks.find(w => w.wk === wk)?.units ?? null
     const start = addDays(wk1Start(2026), (wk - 1) * 7)
@@ -100,8 +102,12 @@ export function compute(m: ModelInput): Results {
 
   // ---- safety stock walk ----
   const opening: BySku = { ...zeroBySku(), ...(I.openingPosition || m.prior?.results?.position?.closing || {}) }
-  const closing = zeroBySku(); for (const k of SKUS) closing[k] = opening[k] + prodWin[k] - thisSku[k]
-  const position = { opening, production: prodWin, shipping: thisSku, closing, openingTotal: sumBy(opening), productionTotal: sumBy(prodWin), shippingTotal: sumBy(thisSku), closingTotal: sumBy(closing) }
+  // Shipping deducts every order week since the prior report (a report can cover several weeks).
+  const priorOrderWeek = priorOW
+  const shipWeeks = Array.from(new Set(pos.filter(p => p.wkOrdered > priorOrderWeek && p.wkOrdered <= orderWeek).map(p => p.wkOrdered))).sort((a, b) => a - b)
+  const shipping = zeroBySku(); for (const p of pos) if (p.wkOrdered > priorOrderWeek && p.wkOrdered <= orderWeek) for (const k of SKUS) shipping[k] += p.srp[k] * 6
+  const closing = zeroBySku(); for (const k of SKUS) closing[k] = opening[k] + prodWin[k] - shipping[k]
+  const position = { opening, production: prodWin, shipping, closing, openingTotal: sumBy(opening), productionTotal: sumBy(prodWin), shippingTotal: sumBy(shipping), closingTotal: sumBy(closing), weeks: shipWeeks.length ? shipWeeks : [orderWeek], priorOrderWeek }
 
   // ---- forecast rows: forecast + comp-store plans (by absolute week) + manual orders ----
   const plan = m.forecast?.plan || {}

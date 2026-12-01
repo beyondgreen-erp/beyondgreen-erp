@@ -132,6 +132,6 @@ export async function loadForecast(sb: SupabaseClient): Promise<ForecastBatch | 
 }
 
 export async function loadPriorReport(sb: SupabaseClient, before: string): Promise<{ report_date: string; results: any } | null> {
-  const { data } = await sb.from('wm_weekly_reports').select('report_date, results').lt('report_date', before).order('report_date', { ascending: false }).limit(1)
+  const { data } = await sb.from('wm_weekly_reports').select('report_date, results').lt('report_date', before).order('report_date', { ascending: false }).order('created_at', { ascending: false }).limit(1)
   return data?.[0] || null
 }

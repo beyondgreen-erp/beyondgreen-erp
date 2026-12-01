@@ -27,6 +27,7 @@ function table(hdr: string[], rows: string[][], aligns?: string[], totalLast = f
 // Free text typed in the ERP: paragraphs on blank lines, single newlines kept as breaks.
 const notes = (t?: string) => (t || '').trim() ? (t || '').trim().split(/\n\s*\n/).map(x => p(esc(x).replace(/\n/g, '<br>'))).join('') : ''
 const wkn = (abs: number) => abs > 52 ? abs - 52 : abs
+const wkRange = (ws: number[]) => ws.length <= 1 ? `WK ${wkn(ws[0])}` : `WK ${wkn(ws[0])} to WK ${wkn(ws[ws.length - 1])}`
 const noDash = (s: string) => s.replace(/—/g, ', ').replace(/–/g, ' to ')
 
 export function subjectFor(R: Results) {
