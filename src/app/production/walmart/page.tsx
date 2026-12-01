@@ -1232,7 +1232,7 @@ function BuildTeam({ sb, releases, canEdit, onDone }: {
                 const isOpen = p.status === 'planned' || p.status === 'staged'
                 return (
                   <div key={p.id} className="py-1.5 flex items-center gap-3 text-sm">
-                    <span className="font-bold w-24">Pallet #{p.pallet_no}<span className="text-gray-400 font-normal"> of {total}</span></span>
+                    <span className="font-bold w-32 whitespace-nowrap">Pallet #{p.pallet_no}<span className="text-gray-400 font-normal"> of {total}</span></span>
                     <span className="flex-1 text-[12px] text-gray-600">{p.walmart_build_pallet_items.map(i => `${fmtN(i.srps)} ${meta(i.sku).short}`).join(' + ')}</span>
                     {isOpen
                       ? (canEdit && <button onClick={() => claimPallet(p, o?.po_number || '', total)} disabled={busy === p.id} className="shrink-0 h-9 px-3 rounded-lg text-white text-[12px] font-bold disabled:opacity-50" style={{ background: '#0071ce' }}>{busy === p.id ? 'Claiming…' : 'Claim pallet'}</button>)
