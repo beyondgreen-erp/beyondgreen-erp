@@ -1560,6 +1560,14 @@ export default function ShippingQueuePage() {
           }).filter(Boolean) as NonNullable<typeof stockBlock>
           if (short.length) { pendingMove.current = { keepOpen, closeShort, shortReason }; setStockBlock(short); setCoBusy(''); return }
         }
+        // Straw ships only what the Straw Production board has logged and released.
+        const { data: strawShort, error: strawErr } = await sb.rpc('straw_ship_shortfall', { p_sales_order_id: activeItem.sales_order_id, p_ship: shipNow })
+        const ss = (strawShort as { sku: string; need: number; free: number }[] | null) || []
+        if (!strawErr && ss.length) {
+          alert('This shipment cannot go yet. Straw is not in inventory:\n\n' + ss.map(s => `${s.sku}: shipping ${s.need} case(s), only ${s.free} produced and free`).join('\n')
+            + '\n\nLog the run on Production \u2192 Straw Production, then release (claim) it to this order. Robert is notified when it is pulled.')
+          setCoBusy(''); return
+        }
       }
       // Roll the shipped qty into each order line's completed_qty and decide full vs partial.
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
