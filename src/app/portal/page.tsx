@@ -54,6 +54,7 @@ function ProspectOverview({ quotes }: { quotes: any[] }) {
     { t: 'Review your quote', d: 'Pricing, quantities and terms, all in one place.', done: quotes.length > 0 },
     { t: 'Accept it online', d: 'One click, with your PO number if you have one.', done: quotes.some(q => ['Accepted', 'Converted'].includes(q.status)) },
     { t: 'Complete your company profile', d: 'Billing, shipping and tax details for your account.', href: '/portal/account' },
+    { t: 'Browse the product catalog', d: 'See everything we make and request a quote on any item.', href: '/portal/products' },
     { t: 'Track your first order live', d: 'From confirmation to production to delivery.' },
   ]
   const impact = [{ m: 'Jan', v: 38 }, { m: 'Feb', v: 52 }, { m: 'Mar', v: 61 }, { m: 'Apr', v: 74 }, { m: 'May', v: 88 }, { m: 'Jun', v: 100 }]
