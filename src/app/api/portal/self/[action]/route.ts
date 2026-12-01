@@ -8,8 +8,7 @@ import { clientStage } from '@/lib/portalStages'
 import {
   admin, accountFromRequest, staffEmail, token, emailClient, notifyTeam, companyOf, esc, button, sendEmail,
   NOTIFY, NOTIFY_ORDERS, NOTIFY_PROJECTS, NOTIFY_SIGNUPS, PORTAL_URL, CLIENT_REPLY_TO, safeFileName, signedUpload,
-  signedDownload, objectExists, BUCKET, likeExact, type PortalAccount,
-} from '@/lib/portalServer'
+  signedDownload, objectExists, BUCKET, likeExact, type PortalAccount, featureGrid, eyebrow } from '@/lib/portalServer'
 import { familyOfProduct, FAMILY_MATERIAL, customerLines, piecesOf, packUrl, listFamilies } from '@/lib/compliancePacks'
 import {
   BOOKING_HOST, SLOT_MINUTES, BOOKING_TZ, candidateSlots, outlookBusy, freeSlots, createZoomMeeting,
@@ -696,11 +695,20 @@ async function staffAction(action: string, body: any, staff: string): Promise<Ne
     const t = token()
     await admin.from('portal_password_tokens').insert({ token: t, portal_client_id: clientId, expires_at: new Date(Date.now() + 1000 * 60 * 60 * 24 * 7).toISOString() })
     const link = `${PORTAL_URL}/portal/set-password?token=${t}&welcome=1`
-    const sent = await emailClient(email, `You're invited to the beyondGREEN client portal`,
-      `<p style="margin:0 0 10px;font-size:18px;font-weight:700">Welcome to your client portal</p>`
-      + `<p style="margin:0 0 12px;font-size:14px;line-height:1.6">Hi ${esc(name || cu.company_name)}, your private beyondGREEN portal for <strong>${esc(cu.company_name)}</strong> is ready. Track every order from confirmation to delivery, reorder your products in a few clicks, review quotes and download invoices and documents.</p>`
+    const first = esc(((name || '').trim().split(/\s+/)[0]) || 'there')
+    const sent = await emailClient(email, `Welcome to beyondGREEN, your client portal is ready`,
+      eyebrow('Your client portal')
+      + `<h1 style="margin:0 0 12px;font-size:26px;line-height:1.25;color:#06512f;font-weight:800">Welcome aboard, ${first}! &#127881;</h1>`
+      + `<p style="margin:0 0 6px">Your private beyondGREEN portal for <strong>${esc(cu.company_name)}</strong> is ready. Everything about your account now lives in one place:</p>`
+      + featureGrid([
+          ['&#128666;', 'Track every order', 'From confirmation to production to delivery.'],
+          ['&#128260;', 'Reorder in a few clicks', 'Your products and pricing, ready to go.'],
+          ['&#129534;', 'Quotes and invoices', 'Review quotes and download invoices anytime.'],
+          ['&#128197;', 'Book a call', 'Pick a time that works for you.'],
+        ])
       + button(link, 'Set your password')
-      + `<p style="margin:0;font-size:12px;color:#6b7280">This invitation expires in 7 days. It was sent only to you; please do not forward it.</p>`)
+      + `<p style="margin:0;font-size:12.5px;color:#6b7a71">&#128274; This invitation is just for you and expires in 7 days. Please do not forward it.</p>`,
+      { hero: true, preheader: `Your beyondGREEN portal for ${cu.company_name} is ready. Set your password to get started.` })
     if (requestId && isUuid(requestId)) await admin.from('portal_access_requests').update({ status: 'Approved', customer_id: customerId, portal_client_id: clientId, reviewed_by: staff, reviewed_at: now }).eq('id', requestId)
     return J({ ok: true, sent, clientId })
   }
