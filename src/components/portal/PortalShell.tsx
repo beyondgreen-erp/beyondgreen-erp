@@ -123,10 +123,34 @@ export function MessagePanel({ open, onClose }: { open: boolean; onClose: () => 
   )
 }
 
+// Staff preview bar: shows when a staff member opened this account from the ERP.
+// Read-only, with a switcher to jump between every portal account.
+function PreviewBar() {
+  const [info, setInfo] = useState<{ staff: string; current: string; accounts: Array<{ id: string; company: string | null; name: string | null; email: string; status: string; last_login_at: string | null }> } | null>(null)
+  useEffect(() => {
+    fetch('/api/portal/self/preview', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(d => { if (d?.preview) setInfo(d) }).catch(() => {})
+  }, [])
+  if (!info) return null
+  async function exit() { await fetch('/api/portal/logout', { method: 'POST' }).catch(() => {}); window.location.href = '/bizdev/client-portals' }
+  return (
+    <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[80] w-[min(760px,calc(100%-24px))] rounded-2xl shadow-2xl px-4 py-3 flex flex-wrap items-center gap-3" style={{ background: '#10231A', color: '#fff' }}>
+      <span className="text-[11px] font-bold uppercase tracking-wider rounded-full px-2.5 py-1" style={{ background: '#F5B400', color: '#10231A' }}>Staff preview</span>
+      <span className="text-[13px] text-white/80">Read-only. Viewing as</span>
+      <select value={info.current} onChange={e => { window.location.href = `/api/portal/impersonate?clientId=${e.target.value}` }}
+        className="flex-1 min-w-[200px] text-[13px] font-semibold rounded-lg px-2.5 py-1.5 bg-white/10 border border-white/20 text-white">
+        {info.accounts.map(a => <option key={a.id} value={a.id} style={{ color: '#10231A' }}>{(a.company || 'No company') + ' · ' + (a.name || a.email) + (a.status !== 'Active' ? ' (' + a.status + ')' : '') + (a.last_login_at ? '' : ' · never signed in')}</option>)}
+      </select>
+      <button onClick={exit} className="text-[13px] font-semibold rounded-lg px-3 py-1.5 bg-white text-[#10231A]">Exit preview</button>
+    </div>
+  )
+}
+
 export function PortalFrame({ company, userName, userEmail, children }: { company?: string; userName?: string; userEmail?: string; children: React.ReactNode }) {
   const pathname = usePathname() || '/portal'
   const [menu, setMenu] = useState(false)
   const [msgOpen, setMsgOpen] = useState(false)
+  // Any page can open the message drawer with window.dispatchEvent(new Event('portal:message')).
+  useEffect(() => { const h = () => setMsgOpen(true); window.addEventListener('portal:message', h); return () => window.removeEventListener('portal:message', h) }, [])
   async function logout() { await fetch('/api/portal/logout', { method: 'POST' }).catch(() => {}); window.location.href = '/portal' }
   const side = (
     <div className="flex flex-col h-full">
@@ -161,6 +185,7 @@ export function PortalFrame({ company, userName, userEmail, children }: { compan
   )
   return (
     <div className="min-h-screen bg-[#F6F7F9]" style={{ fontFamily: 'Inter, system-ui, -apple-system, sans-serif' }}>
+      <PreviewBar />
       <aside className="hidden lg:block fixed inset-y-0 left-0 w-64 bg-white border-r border-[#ECEEF3] z-30">{side}</aside>
       {menu && <div className="lg:hidden fixed inset-0 z-50"><div className="absolute inset-0 bg-black/30" onClick={() => setMenu(false)} /><aside className="absolute inset-y-0 left-0 w-72 bg-white shadow-xl">{side}</aside></div>}
       <header className="lg:hidden sticky top-0 z-40 bg-white border-b border-[#ECEEF3] px-4 h-14 flex items-center justify-between">
