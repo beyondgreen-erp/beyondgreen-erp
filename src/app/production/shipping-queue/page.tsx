@@ -784,9 +784,8 @@ export default function ShippingQueuePage() {
         let pid = productId
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         if (!pid && sku) { const { data: pf } = await sb.from('products').select('id').ilike('sku', sku).limit(1); pid = (pf?.[0] as any)?.id ?? null }
-        await sb.from('inventory_movements').insert({ product_id: pid, sku: sku || null, movement_type: 'stock', qty: moveN, uom: uom || null, ref_table: 'sales_order_lines', ref_id: lineId, note: `Moved ${moveN} ${unitWord} to inventory stock from order ${o?.order_number || ''}`.trim(), created_by: userEmail || 'system' })
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        if (pid) { const { data: pr } = await sb.from('products').select('on_hand_qty').eq('id', pid).maybeSingle(); await sb.from('products').update({ on_hand_qty: Number((pr as any)?.on_hand_qty || 0) + moveN }).eq('id', pid) }
+        const { error: pe } = await sb.rpc('inventory_post_movement', { p_product_id: pid, p_sku: sku || null, p_movement_type: 'stock', p_qty: moveN, p_uom: uom || null, p_ref_table: 'sales_order_lines', p_ref_id: lineId, p_note: `Moved ${moveN} ${unitWord} to inventory stock from order ${o?.order_number || ''}`.trim(), p_created_by: userEmail || null })
+if (pe) alert('Moved on the order, but stock was not posted: ' + pe.message)
       } catch { /* ledger posting is best-effort */ }
       invalidateBol()
       await loadPack(activeItem)
@@ -802,9 +801,8 @@ export default function ShippingQueuePage() {
           let pid = l.productId
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           if (!pid && l.sku) { const { data: pf } = await sb.from('products').select('id').ilike('sku', l.sku).limit(1); pid = (pf?.[0] as any)?.id ?? null }
-          await sb.from('inventory_movements').insert({ product_id: pid, sku: l.sku || null, movement_type: 'stock', qty: -l.qty, uom: l.uom || null, ref_table: 'sales_order_lines', ref_id: l.id, note: `Returned to order ${o?.order_number || ''} from inventory stock`.trim(), created_by: userEmail || 'system' })
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          if (pid) { const { data: pr } = await sb.from('products').select('on_hand_qty').eq('id', pid).maybeSingle(); await sb.from('products').update({ on_hand_qty: Number((pr as any)?.on_hand_qty || 0) - l.qty }).eq('id', pid) }
+          const { error: pe } = await sb.rpc('inventory_post_movement', { p_product_id: pid, p_sku: l.sku || null, p_movement_type: 'stock', p_qty: -l.qty, p_uom: l.uom || null, p_ref_table: 'sales_order_lines', p_ref_id: l.id, p_note: `Returned to order ${o?.order_number || ''} from inventory stock`.trim(), p_created_by: userEmail || null })
+if (pe) alert('Returned on the order, but stock was not posted: ' + pe.message)
         } catch { /* best-effort */ }
       }
       invalidateBol()
@@ -1521,19 +1519,15 @@ export default function ShippingQueuePage() {
           const needsConv = isCaseUom(r.uom) && !isCaseUom(prod?.unit_of_measure)
           const stockQty = needsConv ? qty * perCase : qty
           const stockUom = needsConv ? (prod?.unit_of_measure ?? null) : (r.uom || null)
-          await sb.from('inventory_movements').insert({
-            product_id: pid, sku: r.sku, movement_type: 'ship', qty: -stockQty, uom: stockUom,
-            ref_table: 'shipments', ref_id: targetId,
-            ...(overrideIds.current[r.sku] ? { override_id: overrideIds.current[r.sku] } : {}),
-            note: `Shipped on ${o.order_number || 'order'}${o.po_number ? ' / PO ' + o.po_number : ''} → ${st.name || 'customer'}`,
-            created_by: userEmail || 'system',
-          })
-          if (pid) {
-            const cur = Number(prod?.on_hand_qty || 0)
-            const nu = cur - stockQty
-            if (nu < 0 && !isWalmartSku(r.sku)) negWarn.push(`${r.sku} (now ${nu})`)
-            await sb.from('products').update({ on_hand_qty: nu }).eq('id', pid)
-          }
+          const { data: pm, error: pmErr } = await sb.rpc('inventory_post_movement', {
+p_product_id: pid, p_sku: r.sku, p_movement_type: 'ship', p_qty: -stockQty, p_uom: stockUom,
+p_ref_table: 'shipments', p_ref_id: targetId,
+p_override_id: overrideIds.current[r.sku] || null,
+p_note: `Shipped on ${o.order_number || 'order'}${o.po_number ? ' / PO ' + o.po_number : ''} → ${st.name || 'customer'}`,
+p_created_by: userEmail || null,
+})
+if (pmErr) { try { alert(`${r.sku} was not taken off inventory: ${pmErr.message}`) } catch { /* */ } }
+else { const nu = Number((pm as any)?.on_hand); if (pid && nu < 0 && !isWalmartSku(r.sku)) negWarn.push(`${r.sku} (now ${nu})`) }
         } catch { /* ledger posting is best-effort */ }
       }
       if (negWarn.length) { try { alert('\u26a0 Heads up \u2014 these items went negative on-hand after this shipment: ' + negWarn.join(', ') + '. That usually means produced finished goods were never booked into inventory. Book them in Production \u2192 Work Orders \u2192 \u201cClose & Book FG\u201d.') } catch { /* */ } }
