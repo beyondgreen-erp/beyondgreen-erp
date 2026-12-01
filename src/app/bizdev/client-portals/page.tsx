@@ -9,8 +9,9 @@ const GREEN = '#037f4c'
 const PORTAL_URL = 'https://portal.byndgrn.com/portal'
 const fmtWhen = (d: string | null) => d ? new Date(d).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—'
 
-interface Client { id: string; customer_id: string | null; name: string | null; company_name: string | null; email: string; is_active: boolean; last_login_at: string | null; created_at: string }
-interface Msg { id: string; sender_name: string | null; sender_email: string | null; message: string; is_read: boolean; created_at: string; customer_id: string | null }
+interface Client { id: string; customer_id: string | null; name: string | null; company_name: string | null; email: string; is_active: boolean; last_login_at: string | null; created_at: string; notify_emails?: string[] | null }
+interface Msg { id: string; portal_client_id: string; author_name: string | null; author_email: string | null; content: string; record_label: string | null; is_read: boolean; created_at: string; customer_id: string | null }
+const DEFAULT_NOTIFY = 'rudyp@beyondgreenbiotech.com'
 interface Customer { id: string; company_name: string }
 
 /* ── Account modal ── */
@@ -18,11 +19,14 @@ function ClientModal({ open, onClose, onSaved, sb, me, editing }: { open: boolea
   const [form, setForm] = useState<any>({ name: '', company_name: '', email: '', customer_id: '', password: '' })
   const [custQ, setCustQ] = useState(''); const [custResults, setCustResults] = useState<Customer[]>([]); const [custOpen, setCustOpen] = useState(false)
   const [saving, setSaving] = useState(false); const [error, setError] = useState('')
+  const [staff, setStaff] = useState<{ email: string; name: string }[]>([])
+  const [notify, setNotify] = useState<string[]>([])
+  useEffect(() => { if (!open) return; sb.from('user_profiles').select('email, full_name').eq('is_active', true).order('full_name').then(({ data }) => setStaff(((data as any[]) || []).filter(u => u.email).map(u => ({ email: String(u.email).toLowerCase(), name: u.full_name || u.email })))) }, [open, sb])
 
   useEffect(() => {
     if (!open) return; setError('')
-    if (editing) { setForm({ name: editing.name || '', company_name: editing.company_name || '', email: editing.email, customer_id: editing.customer_id || '', password: '' }); setCustQ(editing.company_name || '') }
-    else { setForm({ name: '', company_name: '', email: '', customer_id: '', password: '' }); setCustQ('') }
+    if (editing) { setForm({ name: editing.name || '', company_name: editing.company_name || '', email: editing.email, customer_id: editing.customer_id || '', password: '' }); setCustQ(editing.company_name || ''); setNotify((editing.notify_emails && editing.notify_emails.length ? editing.notify_emails : [DEFAULT_NOTIFY]).map(e => e.toLowerCase())) }
+    else { setForm({ name: '', company_name: '', email: '', customer_id: '', password: '' }); setCustQ(''); setNotify([DEFAULT_NOTIFY]) }
   }, [open, editing])
 
   useEffect(() => {
@@ -36,6 +40,7 @@ function ClientModal({ open, onClose, onSaved, sb, me, editing }: { open: boolea
     e.preventDefault(); setError('')
     if (!form.customer_id) { setError('Link a customer — the portal mirrors that customer’s shared orders and quotes.'); return }
     if (!form.email.trim()) { setError('Email is required.'); return }
+    if (!notify.length) { setError('Pick at least one team member to notify about this client\u2019s messages.'); return }
     if (!editing) {
       // New clients are invited: the account is linked + approved and they set their own password from the email.
       setSaving(true)
@@ -43,6 +48,7 @@ function ClientModal({ open, onClose, onSaved, sb, me, editing }: { open: boolea
         const r = await fetch('/api/portal/self/staff-invite', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ customerId: form.customer_id, email: form.email.trim(), name: form.name.trim() }) })
         const j = await r.json().catch(() => ({}))
         if (!r.ok) { setError(j.error || 'Could not send the invitation.'); return }
+        if (j.clientId) await sb.from('portal_clients').update({ notify_emails: notify }).eq('id', j.clientId)
         onClose(); onSaved()
       } finally { setSaving(false) }
       return
@@ -51,7 +57,7 @@ function ClientModal({ open, onClose, onSaved, sb, me, editing }: { open: boolea
     setSaving(true)
     try {
       let id = editing?.id
-      const row = { name: form.name.trim() || null, company_name: form.company_name.trim() || null, email: form.email.trim(), customer_id: form.customer_id || null }
+      const row = { name: form.name.trim() || null, company_name: form.company_name.trim() || null, email: form.email.trim(), customer_id: form.customer_id || null, notify_emails: notify }
       if (editing) { const { error } = await sb.from('portal_clients').update({ ...row, updated_at: new Date().toISOString() }).eq('id', editing.id); if (error) { setError(error.message); return } }
       else { const { data, error } = await sb.from('portal_clients').insert({ ...row, created_by: me, signup_source: 'staff', approved_at: new Date().toISOString(), approved_by: me || 'staff' }).select('id').single(); if (error) { setError(error.message.includes('duplicate') ? 'An account with that email already exists.' : error.message); return } id = (data as any).id }
       if (form.password.trim() && id) { const { error: pe } = await sb.rpc('portal_set_password', { p_id: id, p_password: form.password }); if (pe) { setError('Saved, but password could not be set: ' + pe.message); return } }
@@ -88,6 +94,22 @@ function ClientModal({ open, onClose, onSaved, sb, me, editing }: { open: boolea
           </div>
           <label className="block"><span className="text-xs font-medium text-gray-600">Login email *</span><input type="email" className={inp} value={form.email} onChange={e => setForm((f: any) => ({ ...f, email: e.target.value }))} placeholder="jane@acme.com" /></label>
           {editing ? <label className="block"><span className="text-xs font-medium text-gray-600">{editing ? 'Reset password (leave blank to keep)' : 'Password *'}</span><input className={inp} value={form.password} onChange={e => setForm((f: any) => ({ ...f, password: e.target.value }))} placeholder={editing ? '••••••••' : 'Set a password'} /></label> : <p className="text-[12px] text-gray-500 bg-[#F0FBF5] border border-[#CDE9DA] rounded-lg px-3 py-2">They get an invitation email with a secure link to set their own password (valid 7 days). Only invite current clients.</p>}
+          <div className="block">
+            <span className="text-xs font-medium text-gray-600">Team members notified of this client&rsquo;s messages</span>
+            <p className="text-[11px] text-gray-400 mb-1.5">They get an email for every message or comment this client sends, with a button to reply. Clients never see these names.</p>
+            <div className="max-h-44 overflow-y-auto border border-[#E4E6EE] rounded-lg divide-y divide-[#F1F2F6]">
+              {Array.from(new Set([...staff.map(s => s.email), ...notify])).map(email => {
+                const st = staff.find(s => s.email === email)
+                const on = notify.includes(email)
+                return (
+                  <label key={email} className="flex items-center gap-2.5 px-3 py-1.5 text-sm cursor-pointer hover:bg-gray-50">
+                    <input type="checkbox" checked={on} onChange={() => setNotify(n => on ? n.filter(x => x !== email) : [...n, email])} className="accent-[#037f4c]" />
+                    <span className="font-medium text-[#1A1D2E]">{st?.name || email}</span><span className="text-gray-400 text-xs truncate">{email}</span>
+                  </label>
+                )
+              })}
+            </div>
+          </div>
           <div className="flex gap-2 pt-2 border-t border-gray-100">
             <button type="submit" disabled={saving} className="flex-1 text-white font-semibold py-2 rounded-lg disabled:opacity-50" style={{ background: GREEN }}>{saving ? 'Saving…' : editing ? 'Save changes' : 'Send invitation'}</button>
             <button type="button" onClick={onClose} className="flex-1 bg-gray-100 hover:bg-gray-200 text-gray-800 font-medium py-2 rounded-lg">Cancel</button>
@@ -119,8 +141,8 @@ export default function ClientPortalsAdmin() {
   const load = useCallback(async () => {
     setLoading(true)
     const [{ data: cl }, { data: ms }, { data: vso }, { data: vq }] = await Promise.all([
-      sb.from('portal_clients').select('id, customer_id, name, company_name, email, is_active, last_login_at, created_at').order('created_at', { ascending: false }),
-      sb.from('portal_messages').select('id, sender_name, sender_email, message, is_read, created_at, customer_id').order('created_at', { ascending: false }).limit(100),
+      sb.from('portal_clients').select('id, customer_id, name, company_name, email, is_active, last_login_at, created_at, notify_emails').order('created_at', { ascending: false }),
+      sb.from('portal_conversation').select('id, portal_client_id, author_name, author_email, content, record_label, is_read, created_at, customer_id').eq('direction', 'in').order('created_at', { ascending: false }).limit(200),
       sb.from('sales_orders').select('customer_id').eq('client_portal_visible', true),
       sb.from('quotations').select('customer_id').eq('client_portal_visible', true).eq('is_active', true),
     ])
@@ -138,8 +160,8 @@ export default function ClientPortalsAdmin() {
   const unread = messages.filter(m => !m.is_read).length
   async function toggleActive(c: Client) { await sb.from('portal_clients').update({ is_active: !c.is_active, updated_at: new Date().toISOString() }).eq('id', c.id); setClients(cs => cs.map(x => x.id === c.id ? { ...x, is_active: !c.is_active } : x)) }
   async function del(c: Client) { if (!confirm(`Delete the portal account for ${c.company_name || c.email}? Their login is removed (the linked orders/quotes are not affected).`)) return; await sb.from('portal_clients').delete().eq('id', c.id); setClients(cs => cs.filter(x => x.id !== c.id)) }
-  async function markRead(m: Msg) { await sb.from('portal_messages').update({ is_read: true }).eq('id', m.id); setMessages(ms => ms.map(x => x.id === m.id ? { ...x, is_read: true } : x)) }
-  async function markAllRead() { await sb.from('portal_messages').update({ is_read: true }).eq('is_read', false); setMessages(ms => ms.map(x => ({ ...x, is_read: true }))) }
+  async function markRead(m: Msg) { await sb.from('portal_conversation').update({ is_read: true }).eq('id', m.id); setMessages(ms => ms.map(x => x.id === m.id ? { ...x, is_read: true } : x)) }
+  async function markAllRead() { await sb.from('portal_conversation').update({ is_read: true }).eq('direction', 'in').eq('is_read', false); setMessages(ms => ms.map(x => ({ ...x, is_read: true }))) }
   function copyLink() { navigator.clipboard?.writeText(PORTAL_URL); setCopied(true); setTimeout(() => setCopied(false), 2000) }
   async function sendAccess(c: Client) {
     if (!c.email) { setToast('This client has no email on file.'); setTimeout(() => setToast(''), 4000); return }
@@ -211,6 +233,7 @@ export default function ClientPortalsAdmin() {
                       <td className="px-4 py-2.5 text-right whitespace-nowrap">
                         <button onClick={() => sendAccess(c)} disabled={sending === c.id} className="text-xs font-semibold text-[#037f4c] hover:underline mr-3 disabled:opacity-50">{sending === c.id ? 'Sending…' : 'Send access'}</button>
                         <a href={`/api/portal/impersonate?clientId=${c.id}`} target="_blank" rel="noreferrer" className="text-xs font-semibold text-[#037f4c] hover:underline mr-3">View portal ↗</a>
+                        <a href={`/bizdev/client-portals/reply/${c.id}`} className="text-xs font-semibold text-[#037f4c] hover:underline mr-3" title={`Notified: ${(c.notify_emails && c.notify_emails.length ? c.notify_emails : [DEFAULT_NOTIFY]).join(', ')}`}>Messages</a>
                         <button onClick={() => openAccount(c)} className="text-xs font-semibold text-gray-500 hover:underline mr-3">Edit</button>
                         <button onClick={() => toggleActive(c)} className="text-xs font-semibold text-gray-500 hover:underline mr-3">{c.is_active ? 'Disable' : 'Enable'}</button>
                         <button onClick={() => del(c)} className="text-xs font-semibold text-red-500 hover:underline">Delete</button>
@@ -229,11 +252,11 @@ export default function ClientPortalsAdmin() {
           {messages.map(m => (
             <div key={m.id} className={`bg-white rounded-xl border p-4 ${m.is_read ? 'border-[#ECEEF3]' : 'border-[#037f4c]/40'}`}>
               <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0"><p className="text-sm font-semibold text-[#1A1D2E]">{m.sender_name || m.sender_email || 'Client'}{m.customer_id && custMap[m.customer_id] && <span className="text-gray-400 font-normal"> · {custMap[m.customer_id]}</span>}</p><p className="text-[11px] text-gray-400">{m.sender_email} · {fmtWhen(m.created_at)}</p></div>
+                <div className="min-w-0"><p className="text-sm font-semibold text-[#1A1D2E]">{m.author_name || m.author_email || 'Client'}{m.customer_id && custMap[m.customer_id] && <span className="text-gray-400 font-normal"> · {custMap[m.customer_id]}</span>}{m.record_label && <span className="ml-1.5 text-[11px] font-semibold rounded-full px-2 py-0.5 bg-[#E9F5EE] text-[#037f4c]">{m.record_label}</span>}</p><p className="text-[11px] text-gray-400">{m.author_email} · {fmtWhen(m.created_at)}</p></div>
                 {!m.is_read && <button onClick={() => markRead(m)} className="text-xs font-semibold shrink-0" style={{ color: GREEN }}>Mark read</button>}
               </div>
-              <p className="text-sm text-gray-700 mt-2 whitespace-pre-wrap">{m.message}</p>
-              {m.sender_email && <a href={`mailto:${m.sender_email}`} className="inline-block mt-2 text-xs font-semibold" style={{ color: GREEN }}>Reply by email →</a>}
+              <p className="text-sm text-gray-700 mt-2 whitespace-pre-wrap">{m.content}</p>
+              <a href={`/bizdev/client-portals/reply/${m.portal_client_id}`} className="inline-block mt-2 text-xs font-semibold" style={{ color: GREEN }}>Open conversation &amp; reply →</a>
             </div>
           ))}
           {!loading && messages.length === 0 && <div className="bg-white rounded-xl border border-[#ECEEF3] p-10 text-center text-gray-400 text-sm">No messages from clients yet.</div>}
