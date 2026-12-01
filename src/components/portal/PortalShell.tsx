@@ -47,6 +47,7 @@ type NavItem = { href: string; label: string; icon: string }
 const NAV: NavItem[] = [
   { href: '/portal', label: 'Overview', icon: 'M3 12l9-8 9 8M5 10v10h5v-6h4v6h5V10' },
   { href: '/portal/orders', label: 'Orders', icon: 'M3 7l9-4 9 4-9 4-9-4zm0 0v10l9 4 9-4V7M12 11v10' },
+  { href: '/portal/products', label: 'Products', icon: 'M4 7l8-4 8 4v10l-8 4-8-4zM4 7l8 4 8-4M12 11v10' },
   { href: '/portal/quotes', label: 'Quotes', icon: 'M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6' },
   { href: '/portal/projects', label: 'Projects', icon: 'M4 6h16M4 12h16M4 18h10' },
   { href: '/portal/documents', label: 'Documents', icon: 'M4 5h6l2 2h8v12H4zM4 9h16' },
