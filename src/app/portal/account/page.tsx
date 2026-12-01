@@ -39,7 +39,7 @@ function AccountBody() {
     try {
       const { ok, data } = await api('onboarding-save', { onboarding: ob, submit })
       if (!ok) { setErr(data.error || 'Could not save.'); return }
-      setMsg(submit ? 'Submitted. Our team will review and approve your account, usually within one business day.' : 'Saved.')
+      setMsg(submit ? 'Submitted. Thank you, your account details are updated.' : 'Saved.')
       await reload()
     } finally { setBusy('') }
   }
