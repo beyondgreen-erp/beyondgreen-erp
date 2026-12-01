@@ -256,8 +256,17 @@ export async function GET(req: NextRequest, { params }: { params: { action: stri
       }
     }
     // Files this client attached elsewhere in the portal (onboarding, projects, order POs).
-    const { data: fa } = await admin.from('file_attachments').select('id, file_name, storage_path, record_type, created_at').ilike('uploaded_by', likeExact(acct.email)).in('record_type', ['customers', 'quotation_art']).order('created_at', { ascending: false }).limit(100)
-    for (const f of (fa || []) as any[]) mine.push({ id: f.id, name: f.file_name, category: f.record_type === 'customers' ? 'Onboarding' : 'Project file', date: f.created_at, url: f.storage_path ? await signedDownload(f.storage_path, 900) : null })
+    // Scoped to this customer's own records AND uploaded by this login, so nothing from other accounts can appear.
+    const fa: any[] = []
+    if (acct.customer_id) {
+      const { data: qs } = await admin.from('quotations').select('id').eq('customer_id', acct.customer_id)
+      const qIds = ((qs || []) as any[]).map(q => q.id)
+      const { data: a1 } = await admin.from('file_attachments').select('id, file_name, storage_path, record_type, created_at').eq('record_type', 'customers').eq('record_id', acct.customer_id).ilike('uploaded_by', likeExact(acct.email)).limit(100)
+      fa.push(...((a1 || []) as any[]))
+      if (qIds.length) { const { data: a2 } = await admin.from('file_attachments').select('id, file_name, storage_path, record_type, created_at').eq('record_type', 'quotation_art').in('record_id', qIds).ilike('uploaded_by', likeExact(acct.email)).limit(100); fa.push(...((a2 || []) as any[])) }
+      fa.sort((x, y) => String(y.created_at).localeCompare(String(x.created_at)))
+    }
+    for (const f of fa) mine.push({ id: f.id, name: f.file_name, category: f.record_type === 'customers' ? 'Onboarding' : 'Project file', date: f.created_at, url: f.storage_path ? await signedDownload(f.storage_path, 900) : null })
     const { data: po } = await admin.from('portal_order_requests').select('id, request_number, po_file_name, po_storage_path, created_at').eq('portal_client_id', acct.id).not('po_storage_path', 'is', null).order('created_at', { ascending: false }).limit(100)
     for (const r of (po || []) as any[]) mine.push({ id: r.id, name: r.po_file_name || 'Purchase order', category: `PO for ${r.request_number}`, date: r.created_at, url: await signedDownload(r.po_storage_path, 900) })
     return J({ shared, mine })
