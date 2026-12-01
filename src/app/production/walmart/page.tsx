@@ -1160,6 +1160,27 @@ function BuildTeam({ sb, releases, canEdit, onDone }: {
     return Array.from(m.entries())
   }
   const open = group('Released'), done = group('Claimed')
+  // Planned pallets per PO, so the build team can claim one pallet at a time
+  type BPallet = { id: string; order_id: string; pallet_no: number; status: string; claimed_by: string | null; walmart_build_pallet_items: { sku: string; srps: number }[] }
+  const [pallets, setPallets] = useState<Record<string, BPallet[]>>({})
+  const openIds = open.map(([id]) => id).join(',')
+  useEffect(() => {
+    const ids = openIds ? openIds.split(',') : []
+    if (!ids.length) { setPallets({}); return }
+    sb.from('walmart_build_pallets').select('id,order_id,pallet_no,status,claimed_by,walmart_build_pallet_items(sku,srps)').in('order_id', ids).order('pallet_no')
+      .then(({ data }: any) => {
+        const m: Record<string, BPallet[]> = {}
+        for (const p of (data || []) as BPallet[]) { (m[p.order_id] ||= []).push(p) }
+        setPallets(m)
+      })
+  }, [sb, openIds])
+  async function claimPallet(p: BPallet, po: string, total: number) {
+    setErr(''); setBusy(p.id)
+    const { error } = await sb.rpc('walmart_claim_pallet', { p_pallet: p.id })
+    setBusy('')
+    if (error) { setErr(error.message); return }
+    onDone(`✓ Pallet #${p.pallet_no} of ${total} on PO ${po} claimed. The rest of the PO is still ready to claim.`)
+  }
   async function claim(id: string, po: string) {
     setErr(''); setBusy(id)
     const { error } = await sb.rpc('walmart_claim_po', { p_walmart_order: id })
@@ -1189,7 +1210,7 @@ function BuildTeam({ sb, releases, canEdit, onDone }: {
             <p className="font-bold text-[#1A1D2E]">PO {o?.po_number || '—'}</p>
             <p className="text-[11px] text-gray-500">{o?.ship_due_date ? 'Due ' + fmtShort(o.ship_due_date) + ' · ' : ''}{claimed ? `Claimed by ${nameOf(rows[0].claimed_by)} ${rows[0].claimed_at ? new Date(rows[0].claimed_at).toLocaleString() : ''}` : `Released by ${nameOf(rows[0].released_by)} · ${new Date(rows[0].released_at).toLocaleString()}`}</p>
           </div>
-          {!claimed && canEdit && <button onClick={() => claim(id, o?.po_number || '')} disabled={busy === id} className="shrink-0 h-11 px-4 rounded-xl text-white text-sm font-bold disabled:opacity-50" style={{ background: '#00a85a' }}>{busy === id ? 'Claiming…' : 'Claim'}</button>}
+          {!claimed && canEdit && <button onClick={() => { if (window.confirm(`Claim the WHOLE PO ${o?.po_number || ''}? To claim one pallet, use Claim pallet below.`)) claim(id, o?.po_number || '') }} disabled={busy === id} className="shrink-0 h-11 px-4 rounded-xl text-white text-sm font-bold disabled:opacity-50" style={{ background: '#00a85a' }}>{busy === id ? 'Claiming…' : 'Claim whole PO'}</button>}
         </div>
         <div className="divide-y divide-[#F0F2F6]">
           {rows.map(r => (
@@ -1202,11 +1223,29 @@ function BuildTeam({ sb, releases, canEdit, onDone }: {
               {claimed && canEdit && <button onClick={() => unclaim(r)} className="text-[11px] font-semibold px-2 py-1 rounded-lg border border-[#E4E6EE] text-gray-500 hover:text-red-600 hover:border-red-200">↩ Undo claim</button>}
             </div>))}
         </div>
+        {!claimed && (pallets[id] || []).length > 0 && (
+          <div className="border-t border-[#F0F2F6] bg-[#FAFBFC] px-4 py-2">
+            <p className="text-[11px] font-semibold text-gray-500 uppercase tracking-wide mb-1">Pallets · claim one at a time</p>
+            <div className="divide-y divide-[#F0F2F6]">
+              {(pallets[id] || []).map(p => {
+                const total = (pallets[id] || []).length
+                const isOpen = p.status === 'planned' || p.status === 'staged'
+                return (
+                  <div key={p.id} className="py-1.5 flex items-center gap-3 text-sm">
+                    <span className="font-bold w-24">Pallet #{p.pallet_no}<span className="text-gray-400 font-normal"> of {total}</span></span>
+                    <span className="flex-1 text-[12px] text-gray-600">{p.walmart_build_pallet_items.map(i => `${fmtN(i.srps)} ${meta(i.sku).short}`).join(' + ')}</span>
+                    {isOpen
+                      ? (canEdit && <button onClick={() => claimPallet(p, o?.po_number || '', total)} disabled={busy === p.id} className="shrink-0 h-9 px-3 rounded-lg text-white text-[12px] font-bold disabled:opacity-50" style={{ background: '#0071ce' }}>{busy === p.id ? 'Claiming…' : 'Claim pallet'}</button>)
+                      : <span className="text-[11px] font-semibold text-[#0f7a5a]">✓ {p.status === 'claimed' ? 'Claimed' : p.status}{p.claimed_by ? ' · ' + nameOf(p.claimed_by) : ''}</span>}
+                  </div>)
+              })}
+            </div>
+          </div>)}
       </div>)
   }
   return (
     <div className="space-y-3">
-      <div className="rounded-lg bg-[#10B981]/10 border border-[#10B981]/25 text-[12px] text-[#0f7a5a] px-3 py-2">Production released for a Walmart PO shows up here. <b>Claim</b> it when you start building — the PO moves to <b>Building Order</b> on the Walmart board and Order Pipeline, and its SKUs are marked Completed.</div>
+      <div className="rounded-lg bg-[#10B981]/10 border border-[#10B981]/25 text-[12px] text-[#0f7a5a] px-3 py-2">Production released for a Walmart PO shows up here. Use <b>Claim pallet</b> to claim one pallet when you start building it, or <b>Claim whole PO</b> to take everything released. The PO moves to <b>Building Order</b> on the Walmart board and Order Pipeline.</div>
       {err && <div className="rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm px-4 py-3">{err}</div>}
       <h2 className="font-bold text-[#1A1D2E]">Ready to claim <span className="text-gray-400 font-normal">({open.length})</span></h2>
       {open.length === 0 && <div className="bg-white rounded-xl border border-[#ECEEF3] p-6 text-center text-sm text-gray-500">Nothing released yet.</div>}
