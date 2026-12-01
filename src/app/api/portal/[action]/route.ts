@@ -41,14 +41,15 @@ interface PortalClient { id: string; customer_id: string | null; name: string | 
 async function clientFromRequest(req: NextRequest): Promise<PortalClient | null> {
   const token = req.cookies.get(COOKIE)?.value
   if (!token) return null
-  const { data: sess } = await admin.from('portal_sessions').select('portal_client_id, expires_at').eq('token', token).maybeSingle()
+  const { data: sess } = await admin.from('portal_sessions').select('portal_client_id, expires_at, preview_by').eq('token', token).maybeSingle()
   if (!sess) return null
   if (new Date((sess as any).expires_at).getTime() < Date.now()) { await admin.from('portal_sessions').delete().eq('token', token); return null }
   const { data: c } = await admin.from('portal_clients').select('id, customer_id, name, company_name, email, is_active, approved_at').eq('id', (sess as any).portal_client_id).maybeSingle()
-  if (!c || !(c as any).is_active) return null
-  // Invite-only: approved and linked to an ERP customer, or nothing.
-  if (!(c as any).approved_at || !(c as any).customer_id) return null
-  return c as any
+  if (!c) return null
+  const preview_by = ((sess as any).preview_by as string | null) || null
+  // Invite-only: approved and linked to an ERP customer, or nothing. Staff preview may open any account read-only.
+  if (!preview_by && (!(c as any).is_active || !(c as any).approved_at || !(c as any).customer_id)) return null
+  return { ...(c as any), preview_by }
 }
 
 async function staffEmail(req: NextRequest): Promise<string | null> {
@@ -142,7 +143,7 @@ export async function GET(req: NextRequest, { params }: { params: { action: stri
     const { data: c } = await admin.from('portal_clients').select('id').eq('id', clientId).maybeSingle()
     if (!c) return NextResponse.json({ error: 'client not found' }, { status: 404 })
     const token = (crypto.randomUUID() + crypto.randomUUID()).replace(/-/g, '')
-    await admin.from('portal_sessions').insert({ token, portal_client_id: clientId, expires_at: new Date(Date.now() + 1000 * 60 * 60 * 2).toISOString() })
+    await admin.from('portal_sessions').insert({ token, portal_client_id: clientId, preview_by: email, expires_at: new Date(Date.now() + 1000 * 60 * 60 * 2).toISOString() })
     const res = NextResponse.redirect(new URL('/portal', req.url))
     res.cookies.set(COOKIE, token, { httpOnly: true, secure: true, sameSite: 'lax', path: '/', maxAge: 60 * 60 * 2 })
     return res
@@ -380,6 +381,12 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
 
     if (handled.length) await admin.from('portal_status_history').update({ emailed_at: new Date().toISOString() }).in('id', handled)
     return NextResponse.json({ ok: true, processed: list.length, sent })
+  }
+
+  // Staff preview is read-only: block every client write below.
+  if (['message', 'comment-add', 'rfq-update', 'message-user'].includes(action)) {
+    const pc = await clientFromRequest(req)
+    if (pc && (pc as any).preview_by) return NextResponse.json({ error: 'Staff preview is read-only. Nothing was saved or sent.' }, { status: 403 })
   }
 
   if (action === 'message') {
