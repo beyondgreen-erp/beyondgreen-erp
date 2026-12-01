@@ -121,7 +121,7 @@ function ProjectsBody() {
           <div className="flex flex-wrap gap-2 mt-3">
             {p.quotes.length > 0 && <Link href="/portal/quotes" className={btnCls} style={{ background: GREEN }}>View quote{p.quotes.length > 1 ? 's' : ''}</Link>}
             <Link href={`/portal/book?project=${p.id}&topic=${encodeURIComponent('Project: ' + p.name)}`} className={btnGhostCls}>Book a call</Link>
-            <Link href="/portal#team" className={btnGhostCls}>Message the team</Link>
+            <button type="button" onClick={() => window.dispatchEvent(new Event('portal:message'))} className={btnGhostCls}>Message the team</button>
           </div>
         </div>
       ))}
