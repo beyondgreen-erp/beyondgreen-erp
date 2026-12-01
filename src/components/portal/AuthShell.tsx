@@ -1,5 +1,5 @@
 'use client'
-// Sign-in / sign-up / reset screens for the client portal, styled to match byndgrn.com:
+// Sign-in / request-access / reset screens for the client portal, styled to match byndgrn.com:
 // white canvas with soft green glow, Sora headlines, mono eyebrows, glass form card,
 // and a showcase panel of rotating lifestyle photos with floating "live" cards.
 import Link from 'next/link'
@@ -53,35 +53,12 @@ function Showcase() {
         {PHOTOS.map((p, i) => <div key={p} className="pa-slide" style={{ backgroundImage: `url(${p})`, animationDelay: `${i * 6}s` }} />)}
         <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(180deg, rgba(16,35,26,.15) 0%, rgba(16,35,26,.05) 40%, rgba(16,35,26,.85) 100%)' }} />
 
-        {/* floating live cards */}
-        <div className="pa-float pa-glass" style={{ position: 'absolute', top: 40, right: 40, width: 280, borderRadius: 22, padding: 18 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span className="pa-mono" style={{ fontSize: 11 }}>Order SO 31790</span>
-            <span style={{ fontSize: 11, fontWeight: 700, color: '#1D4ED8', background: '#E8F0FE', borderRadius: 999, padding: '3px 9px' }}>In Production</span>
-          </div>
-          <div className="pa-sora" style={{ fontWeight: 700, fontSize: 15, margin: '10px 0 10px' }}>Wrapped cutlery kits · 40 cases</div>
-          <div style={{ height: 6, borderRadius: 999, background: '#E6EFE7', overflow: 'hidden' }}><div className="pa-bar" /></div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: '#6B7F71', marginTop: 8 }}><span>Confirmed</span><span>Production</span><span>Ships</span></div>
-        </div>
-
-        <div className="pa-float pa-glass" style={{ position: 'absolute', top: 230, left: 36, width: 250, borderRadius: 20, padding: 16, animationDelay: '-2.5s' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <span style={{ width: 36, height: 36, borderRadius: 12, background: '#E4F7EE', display: 'grid', placeItems: 'center', color: '#0E9C45', fontWeight: 800 }}>✓</span>
-            <div><div style={{ fontWeight: 700, fontSize: 14 }}>PO-5520 uploaded</div><div style={{ fontSize: 12, color: '#6B7F71' }}>Confirmed in under a day</div></div>
-          </div>
-        </div>
-
-        <div className="pa-float pa-glass" style={{ position: 'absolute', top: 340, right: 56, width: 240, borderRadius: 20, padding: 16, animationDelay: '-4.5s' }}>
-          <div className="pa-mono" style={{ fontSize: 11 }}>Call booked</div>
-          <div className="pa-sora" style={{ fontWeight: 700, fontSize: 15, marginTop: 6 }}>Tue · 10:00 AM PT</div>
-          <div style={{ fontSize: 12, color: '#6B7F71', marginTop: 2 }}>Project kickoff on Zoom</div>
-        </div>
-
         <div style={{ position: 'absolute', left: 40, right: 40, bottom: 40, color: '#FFFFFF' }}>
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10, padding: '8px 14px', borderRadius: 999, background: 'rgba(255,255,255,.12)', border: '1px solid rgba(255,255,255,.2)', fontSize: 13, backdropFilter: 'blur(8px)' }}><span className="pa-dot" />Made in Santa Ana, California</div>
-          <div className="pa-sora" style={{ fontSize: 34, fontWeight: 800, letterSpacing: '-0.02em', lineHeight: 1.1, marginTop: 16, maxWidth: 520 }}>Everything with beyondGREEN, in one place.</div>
+          <div className="pa-sora" style={{ fontSize: 34, fontWeight: 800, letterSpacing: '-0.02em', lineHeight: 1.1, marginTop: 16, maxWidth: 520 }}>Your beyondGREEN account, in one place.</div>
+          <p style={{ margin: '12px 0 0', maxWidth: 480, fontSize: 15, lineHeight: 1.6, color: 'rgba(255,255,255,.82)' }}>Order status from confirmation to delivery, quick reorders at your pricing, quotes, invoices and compliance documents.</p>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 18 }}>
-            {['Orders & tracking', 'PO upload', 'Quotes', 'Projects', 'Zoom calls', 'Documents'].map(t => <span key={t} style={{ fontSize: 12, fontWeight: 600, padding: '6px 12px', borderRadius: 999, background: 'rgba(255,255,255,.14)', border: '1px solid rgba(255,255,255,.22)' }}>{t}</span>)}
+            {['Order tracking', 'Reorders', 'Quotes', 'Invoices', 'Documents', 'Book a call'].map(t => <span key={t} style={{ fontSize: 12, fontWeight: 600, padding: '6px 12px', borderRadius: 999, background: 'rgba(255,255,255,.14)', border: '1px solid rgba(255,255,255,.22)' }}>{t}</span>)}
           </div>
           <div style={{ display: 'flex', gap: 18, marginTop: 22, fontSize: 12, color: 'rgba(255,255,255,.75)', fontFamily: "'IBM Plex Mono', monospace", letterSpacing: '.08em' }}>
             <span>BPI CERTIFIED</span><span>TÜV AUSTRIA</span><span>USDA BIOPREFERRED</span>
@@ -103,7 +80,7 @@ export default function AuthShell({ eyebrow, title, subtitle, children, below }:
 
           <header style={{ position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, maxWidth: 520, width: '100%', margin: '0 auto' }}>
             <a href="https://byndgrn.com" aria-label="beyondGREEN home"><img src="/portal/logo.png" alt="beyondGREEN biotech" style={{ height: 40, width: 'auto', display: 'block' }} /></a>
-            <span className="pa-glass" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, padding: '7px 12px', borderRadius: 999, fontSize: 12, fontWeight: 600, color: '#3D5446' }}><span className="pa-dot" style={{ background: '#0E9C45' }} />Client portal</span>
+            <span className="pa-glass" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, padding: '7px 12px', borderRadius: 999, fontSize: 12, fontWeight: 600, color: '#3D5446' }}><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#0E9C45" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2" /><path d="M8 11V7a4 4 0 018 0v4" /></svg>Secure client portal</span>
           </header>
 
           <main style={{ position: 'relative', flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center', maxWidth: 520, width: '100%', margin: '0 auto', padding: '36px 0 24px' }}>

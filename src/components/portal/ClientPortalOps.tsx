@@ -41,6 +41,85 @@ const OB_LABELS: [string, string][] = [
   ['interest', 'Interested in'], ['how_heard', 'How heard'], ['signature', 'Signed by'], ['signer_title', 'Signer title'],
 ]
 
+
+// Access requests from the public "Request access" form. Nothing exists in the portal until staff
+// match the request to a current customer and send the invitation.
+function AccessRequests({ sb, toast }: { sb: Sb; toast: (m: string) => void }) {
+  const [rows, setRows] = useState<any[]>([])
+  const [pick, setPick] = useState<Record<string, any>>({})
+  const [busy, setBusy] = useState<string | null>(null)
+  const [showAll, setShowAll] = useState(false)
+  const load = useCallback(async () => {
+    const q = sb.from('portal_access_requests').select('*').order('created_at', { ascending: false }).limit(200)
+    const { data } = showAll ? await q : await q.eq('status', 'Pending')
+    const list = (data || []) as any[]
+    setRows(list)
+    // Suggest a customer by exact email, then by company email domain.
+    const sug: Record<string, any> = {}
+    for (const r of list.filter(x => x.status === 'Pending')) {
+      const { data: byEmail } = await sb.from('customers').select('id, company_name, customer_status').eq('board', 'customer').not('is_merged', 'is', true).ilike('email', r.email).limit(1)
+      if (byEmail && byEmail.length) { sug[r.id] = byEmail[0]; continue }
+      const dom = String(r.email).split('@')[1] || ''
+      if (dom && !/^(gmail|yahoo|hotmail|outlook|icloud|aol|live|msn|me)\./i.test(dom)) {
+        const { data: byDom } = await sb.from('customers').select('id, company_name, customer_status').eq('board', 'customer').not('is_merged', 'is', true).ilike('email', `%@${dom}`).limit(1)
+        if (byDom && byDom.length) sug[r.id] = byDom[0]
+      }
+    }
+    setPick(p => ({ ...sug, ...p }))
+  }, [sb, showAll])
+  useEffect(() => { load() }, [load])
+
+  async function invite(r: any) {
+    const c = pick[r.id]
+    if (!c) { toast('Pick the customer first.'); return }
+    if (!confirm(`Invite ${r.email} to the portal for ${c.company_name}?\n\nOnly do this for a current client.`)) return
+    setBusy(r.id)
+    const { ok, data } = await post('staff-invite', { requestId: r.id, customerId: c.id, email: r.email, name: r.name })
+    setBusy(null); toast(ok ? `Invitation sent to ${r.email}.` : (data.error || 'Could not send the invitation.')); if (ok) load()
+  }
+  async function decline(r: any) {
+    const notify = confirm(`Decline the request from ${r.company}?\n\nOK = decline and email them a polite note.\nCancel = keep it.`)
+    if (!notify) return
+    setBusy(r.id)
+    const { ok, data } = await post('staff-request-decline', { requestId: r.id, notify: true })
+    setBusy(null); toast(ok ? 'Request declined.' : (data.error || 'Could not update.')); if (ok) load()
+  }
+
+  return (
+    <div className="space-y-3 mb-8">
+      <div className="flex items-center justify-between">
+        <h3 className="font-bold text-[#1A1D2E]">Access requests</h3>
+        <button onClick={() => setShowAll(v => !v)} className="text-xs font-semibold" style={{ color: GREEN }}>{showAll ? 'Show pending only' : 'Show all'}</button>
+      </div>
+      {rows.length === 0 && <div className={`${card} p-6 text-center text-sm text-gray-400`}>No access requests waiting. Requests from the portal sign-in page show up here.</div>}
+      {rows.map(r => (
+        <div key={r.id} className={`${card} p-4`}>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="font-bold text-[#1A1D2E]">{r.company}</p>
+              <p className="text-xs text-gray-500">{r.name}{r.title ? ` · ${r.title}` : ''} · {r.email}{r.phone ? ` · ${r.phone}` : ''}</p>
+              {r.account_ref && <p className="text-xs text-gray-600 mt-1">Reference: <b>{r.account_ref}</b></p>}
+              {r.message && <p className="text-xs text-gray-600 mt-1 whitespace-pre-wrap">{r.message}</p>}
+              <p className="text-[11px] text-gray-400 mt-1">{fmt(r.created_at)}{r.status !== 'Pending' ? ` · ${r.status}${r.reviewed_by ? ' by ' + r.reviewed_by : ''}` : ''}</p>
+            </div>
+            {r.status === 'Pending' && (
+              <div className="w-full sm:w-80 space-y-2">
+                {pick[r.id]
+                  ? <div className="text-xs flex items-center justify-between gap-2 rounded-lg border border-[#CDE9DA] bg-[#F0FBF5] px-3 py-2"><span>Customer: <b>{pick[r.id].company_name}</b> <span className="text-gray-400">{pick[r.id].customer_status}</span></span><button onClick={() => setPick(p => { const n = { ...p }; delete n[r.id]; return n })} className="text-gray-400 hover:text-gray-600">Change</button></div>
+                  : <CustomerPicker sb={sb} onPick={c => setPick(p => ({ ...p, [r.id]: c }))} />}
+                <div className="flex gap-2">
+                  <button disabled={busy === r.id || !pick[r.id]} onClick={() => invite(r)} className="flex-1 text-xs font-semibold rounded-lg px-3 py-2 text-white disabled:opacity-40" style={{ background: GREEN }}>Approve and send invite</button>
+                  <button disabled={busy === r.id} onClick={() => decline(r)} className="text-xs font-semibold rounded-lg px-3 py-2 border border-[#E4E6EE] text-gray-600">Decline</button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 function Signups({ sb, toast }: { sb: Sb; toast: (m: string) => void }) {
   const [rows, setRows] = useState<any[]>([])
   const [custMap, setCustMap] = useState<Record<string, any>>({})
@@ -72,8 +151,10 @@ function Signups({ sb, toast }: { sb: Sb; toast: (m: string) => void }) {
 
   return (
     <div className="space-y-3">
+      <AccessRequests sb={sb} toast={toast} />
+      <h3 className="font-bold text-[#1A1D2E]">Portal accounts</h3>
       <div className="flex gap-2">{(['pending', 'all'] as const).map(f => <button key={f} onClick={() => setFilter(f)} className={`text-xs font-semibold rounded-lg px-3 py-1.5 ${filter === f ? 'text-white' : 'bg-white border border-[#E4E6EE] text-gray-500'}`} style={filter === f ? { background: GREEN } : {}}>{f === 'pending' ? `Needs approval (${rows.filter(r => !r.approved_at).length})` : `All accounts (${rows.length})`}</button>)}</div>
-      {shown.length === 0 && <div className={`${card} p-8 text-center text-sm text-gray-400`}>Nothing waiting. New sign-ups from the portal show up here.</div>}
+      {shown.length === 0 && <div className={`${card} p-8 text-center text-sm text-gray-400`}>No accounts waiting for approval.</div>}
       {shown.map(r => {
         const c = r.customer_id ? custMap[r.customer_id] : null
         const ob = r.onboarding || {}
@@ -273,7 +354,7 @@ export function usePortalOpsCounts() {
   const [c, setC] = useState({ signups: 0, orders: 0, calls: 0 })
   useEffect(() => {
     Promise.all([
-      sb.from('portal_clients').select('id', { count: 'exact', head: true }).is('approved_at', null).eq('is_active', true),
+      sb.from('portal_access_requests').select('id', { count: 'exact', head: true }).eq('status', 'Pending'),
       sb.from('portal_order_requests').select('id', { count: 'exact', head: true }).eq('status', 'Submitted'),
       sb.from('portal_bookings').select('id', { count: 'exact', head: true }).eq('status', 'Requested'),
     ]).then(([a, b, d]) => setC({ signups: a.count || 0, orders: b.count || 0, calls: d.count || 0 }))
