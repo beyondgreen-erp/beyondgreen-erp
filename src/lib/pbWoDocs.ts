@@ -11,7 +11,7 @@ export interface PbPrintOrder { id: string; order_number: string | null; po_numb
 export interface PbPrintBom { component: string; name: string | null; role: string | null; uom_type: string | null; case_level: boolean; qty: number | null; cost: number | null; comp_uom: string | null }
 export interface PbPrintByOrder { order_number: string | null; po_number: string | null; line_id: string; qty: number | null; uom: string | null; units: number | null }
 export interface PbPrintLine {
-  sku: string; name: string | null; uom: string | null; case_qty: number | null; pieces_per_pack: number | null; target: number; made: number
+  sku: string; name: string | null; uom: string | null; case_qty: number | null; pieces_per_pack: number | null; packs_per_case?: number | null; target: number; made: number
   upc: string | null; gtin_image_url: string | null; customer_part: string | null; our_part: string | null
   case_size: string | null; case_weight: string | number | null; cases_per_pallet: number | null; color: string | null; print_color: string | null
   size: string | null; thickness: string | null; weight_g: number | null; special: string | null; by_order: PbPrintByOrder[]; bom: PbPrintBom[]
@@ -31,13 +31,15 @@ const isPack = (u?: string | null) => /^(PK|PKS|PACK|PACKS)$/i.test(String(u || 
 const uniq = (a: (string | null | undefined)[]) => Array.from(new Set(a.map(x => String(x || '').trim()).filter(Boolean)))
 
 /** stocking units → cases, and what one case holds (in label units) */
-export function caseMath(l: { uom: string | null; case_qty: number | null; pieces_per_pack?: number | null }, units: number) {
-  if (isCase(l.uom)) return { cases: units, perCase: n(l.case_qty) || n(l.pieces_per_pack) || 1, label: 'PCS' }
+/** pieces in one case for a CASE-stocked item: packs per case x pieces per pack (case_qty is 1 case for these) */
+const casePieces = (l: { case_qty: number | null; pieces_per_pack?: number | null; packs_per_case?: number | null }) => (n(l.pieces_per_pack) > 0 ? n(l.pieces_per_pack) * (n(l.packs_per_case) || 1) : n(l.case_qty) || 1)
+export function caseMath(l: { uom: string | null; case_qty: number | null; pieces_per_pack?: number | null; packs_per_case?: number | null }, units: number) {
+  if (isCase(l.uom)) return { cases: units, perCase: casePieces(l), label: 'PCS' }
   const per = n(l.case_qty) || 1
   return { cases: units / per, perCase: per, label: String(l.uom || 'UNITS').toUpperCase() }
 }
 /** pieces in one stocking unit (bags in a pack, etc.) */
-const piecesPerUnit = (l: PbPrintLine) => (isPack(l.uom) ? n(l.pieces_per_pack) || 1 : isCase(l.uom) ? n(l.case_qty) || n(l.pieces_per_pack) || 1 : 1)
+const piecesPerUnit = (l: PbPrintLine) => (isPack(l.uom) ? n(l.pieces_per_pack) || 1 : isCase(l.uom) ? casePieces(l) : 1)
 
 /** what each BOM line needs for `units` of the finished good (stocking-unit model, same as the BOM editor) */
 export function bomNeed(l: PbPrintLine, b: PbPrintBom, units: number): { qty: number; uom: string } {

@@ -243,6 +243,8 @@ export async function buildStrawCaseLabels(d: StrawPrint, onlySku?: string, unit
   const doc = new jsPDF({ unit: 'in', format: [W, H], orientation: 'portrait' })
   const imgs: Record<string, string | null> = {}
   for (const l of d.lines) if (l.gtin_image_url && !(l.gtin_image_url in imgs)) imgs[l.gtin_image_url] = await loadBarcodePng(l.gtin_image_url)
+  // work order labels carry no lot #; the packed date is the day the labels are generated
+  const packedOn = new Date().toLocaleDateString('en-US', { month: '2-digit', day: '2-digit', year: 'numeric' })
   let first = true
   for (const p of planLabels(d)) {
     if (onlySku && p.sku !== onlySku) continue
@@ -297,7 +299,7 @@ export async function buildStrawCaseLabels(d: StrawPrint, onlySku?: string, unit
       doc.setFont('helvetica', 'normal'); doc.setFontSize(7)
       doc.text(uploaded ? 'GTIN' : gen.caption, cx, y, { align: 'center' }); y += 0.2
       doc.setFont('helvetica', 'bold'); doc.setFontSize(9)
-      doc.text('LOT # ______________     PACKED ____ / ____ / ____', cx, Math.min(y + 0.05, H - 0.2), { align: 'center' })
+      doc.text(`PACKED: ${packedOn}`, cx, Math.min(y + 0.05, H - 0.2), { align: 'center' })
     }
   }
   if (first) { doc.setFontSize(12); doc.text('No cases to label on this work order.', cx, 1, { align: 'center' }) }
