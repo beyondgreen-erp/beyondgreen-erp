@@ -7,6 +7,7 @@ import { createHash } from 'crypto'
 import { jsPDF } from 'jspdf'
 import { admin, notifyTeam, sendEmail, esc, likeExact, NOTIFY_SIGNUPS } from '@/lib/portalServer'
 import { buildZip } from '@/lib/siteTemplates'
+import { LEXEND_400, LEXEND_600, LEXEND_700, LOGO_WHITE_PNG, LOGO_WHITE_RATIO } from '@/lib/brandPdfAssets'
 
 const DOC_BUCKET = 'erp-files'
 const PACK_BUCKET = 'site-templates'
@@ -63,24 +64,73 @@ async function fileFor(docId: string, sourcePath: string | null): Promise<{ path
 const clean = (s: string) => s.replace(/[^\w .()+-]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 90)
 
 function coverPdf(f: any, included: any[], onRequest: string[]): Uint8Array {
+  // beyondGREEN template: green header band with the white logo, Lexend, light cards, address footer.
   const doc = new jsPDF({ unit: 'pt', format: 'letter' })
-  const W = 612, M = 48
-  doc.setFillColor(3, 127, 76); doc.rect(0, 0, W, 76, 'F')
-  doc.setTextColor(255, 255, 255); doc.setFont('helvetica', 'bold'); doc.setFontSize(20); doc.text('beyondGREEN compliance pack', M, 38)
-  doc.setFont('helvetica', 'normal'); doc.setFontSize(11); doc.text(`${f.name}  |  Prepared ${new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}`, M, 58)
-  doc.setTextColor(26, 29, 46)
-  let y = 104
-  const para = (t: string, size = 10, bold = false, gap = 6) => { doc.setFont('helvetica', bold ? 'bold' : 'normal'); doc.setFontSize(size); const lines = doc.splitTextToSize(t, W - 2 * M); if (y + lines.length * size * 1.3 > 740) { doc.addPage(); y = 56 } doc.text(lines, M, y); y += lines.length * size * 1.3 + gap }
-  para('Items covered', 12, true, 2); para(f.covers || f.name)
-  if (f.note) { para('Read first', 12, true, 2); para(f.note) }
-  para('In this pack', 12, true, 2)
-  if (!included.length) para('No files are attached yet for this item. Contact us and we will send them.')
-  included.forEach((d, i) => para(`${i + 1}. ${d.label}${d.covers ? `. Covers: ${d.covers}` : ''}${d.expires ? `. Valid to ${new Date(d.expires + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}` : ''}`, 10, false, 3))
-  if (onRequest.length) { y += 4; para('Available on request', 12, true, 2); onRequest.forEach(t => para(`- ${t}`, 10, false, 2)) }
-  y += 6
-  para('How to use these documents', 12, true, 2)
-  para('A certification applies only to the exact items and SKUs listed on that certificate. Please check the item list on each certificate before you use a certification mark or claim on your packaging, website or bid. You can verify our BPI listings at ' + BPI_DIRECTORY + '.')
-  para('beyondGREEN biotech, Inc. makes plant-based foodservice products as an alternative to petroleum-based plastics. Questions: info@byndgrn.com or (866) 364-9466. 1202 E. Wakeham Ave., Santa Ana, CA 92705.', 9)
+  doc.addFileToVFS('Lexend-400.ttf', LEXEND_400); doc.addFont('Lexend-400.ttf', 'Lexend', 'normal')
+  doc.addFileToVFS('Lexend-600.ttf', LEXEND_600); doc.addFont('Lexend-600.ttf', 'Lexend', 'semibold')
+  doc.addFileToVFS('Lexend-700.ttf', LEXEND_700); doc.addFont('Lexend-700.ttf', 'Lexend', 'bold')
+  const W = 612, H = 792, M = 40, PAD = 14, FOOT = 40
+  const GREEN: [number, number, number] = [27, 138, 58], DARK: [number, number, number] = [20, 107, 44], INK: [number, number, number] = [31, 42, 36], MUTED: [number, number, number] = [91, 102, 96]
+  const prepared = new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })
+  const t = (s: string) => String(s || '').replace(/\u03bc/g, '\u00b5')
+  let y = 0
+  const header = (first: boolean) => {
+    const h = first ? 92 : 60
+    doc.setFillColor(...GREEN); doc.rect(0, 0, W, h, 'F'); doc.setFillColor(...DARK); doc.rect(0, h, W, 4, 'F')
+    const lh = first ? 40 : 28
+    doc.addImage(LOGO_WHITE_PNG, 'PNG', M, (h - lh) / 2, lh / LOGO_WHITE_RATIO, lh)
+    doc.setTextColor(255, 255, 255); doc.setFont('Lexend', 'bold'); doc.setFontSize(first ? 17 : 13)
+    doc.text(t(`COMPLIANCE PACK: ${String(f.name || '').toUpperCase()}`), W - M, first ? 44 : 34, { align: 'right' })
+    if (first) { doc.setFont('Lexend', 'normal'); doc.setFontSize(9.5); doc.text(`Prepared ${prepared}  |  beyondGREEN biotech, Inc.`, W - M, 62, { align: 'right' }) }
+    y = h + 22
+  }
+  const footer = () => {
+    doc.setFillColor(...GREEN); doc.rect(0, H - FOOT, W, 3, 'F')
+    doc.setTextColor(...MUTED); doc.setFont('Lexend', 'semibold'); doc.setFontSize(8)
+    doc.text('beyondGREEN biotech, Inc.', M, H - 17)
+    const bw = doc.getTextWidth('beyondGREEN biotech, Inc.  ')
+    doc.setFont('Lexend', 'normal'); doc.text('|  1202 E. Wakeham Ave., Santa Ana, CA 92705', M + bw, H - 17)
+    doc.text('(866) 364-9466  |  info@byndgrn.com  |  byndgrn.com', W - M, H - 17, { align: 'right' })
+  }
+  // A card: title + rows of [text, size, weight, color]. Wraps to a new page when it will not fit.
+  type Row = { text: string; size?: number; weight?: 'normal' | 'semibold' | 'bold'; color?: [number, number, number]; gap?: number }
+  const card = (title: string, rows: Row[]) => {
+    const inner = W - 2 * M - 2 * PAD
+    const laid = rows.map(r => { doc.setFont('Lexend', r.weight || 'normal'); doc.setFontSize(r.size || 9.5); return { ...r, lines: doc.splitTextToSize(t(r.text), inner) as string[] } })
+    const height = PAD + 14 + laid.reduce((a, r) => a + r.lines.length * (r.size || 9.5) * 1.4 + (r.gap ?? 4), 0) + PAD - 4
+    if (y + height > H - FOOT - 16) { footer(); doc.addPage(); header(false) }
+    doc.setFillColor(250, 251, 250); doc.setDrawColor(227, 232, 228); doc.setLineWidth(0.8)
+    doc.roundedRect(M, y, W - 2 * M, height, 7, 7, 'FD')
+    let cy = y + PAD + 8
+    doc.setTextColor(...GREEN); doc.setFont('Lexend', 'bold'); doc.setFontSize(8.5)
+    doc.text(title.toUpperCase(), M + PAD, cy, { charSpace: 0.8 })
+    cy += 14
+    for (const r of laid) {
+      const sz = r.size || 9.5
+      doc.setFont('Lexend', r.weight || 'normal'); doc.setFontSize(sz); doc.setTextColor(...(r.color || INK))
+      doc.text(r.lines, M + PAD, cy, { lineHeightFactor: 1.4 })
+      cy += r.lines.length * sz * 1.4 + (r.gap ?? 4)
+    }
+    y += height + 12
+  }
+  const fmt = (d: string) => new Date(d + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+
+  header(true)
+  card('Items covered', [{ text: f.covers || f.name, weight: 'semibold' }])
+  if (f.note) card('Read first', [{ text: f.note }])
+  card('In this pack', included.length
+    ? included.flatMap((d, i) => [
+        { text: `${String(i + 1).padStart(2, '0')}  ${d.label}`, weight: 'semibold' as const, gap: 1 },
+        { text: [d.covers ? `Covers: ${d.covers}` : '', d.expires ? `Valid to ${fmt(d.expires)}` : ''].filter(Boolean).join('   |   ') || 'Current document', size: 8.5, color: MUTED, gap: 7 },
+      ])
+    : [{ text: 'No files are attached yet for this item. Contact us and we will send them.' }])
+  if (onRequest.length) card('Available on request', onRequest.map(x => ({ text: `-  ${x}`, gap: 2 })))
+  card('How to use these documents', [
+    { text: 'A certification applies only to the exact items and SKUs listed on that certificate. Please check the item list on each certificate before you use a certification mark or claim on your packaging, website or bid.' },
+    { text: `Verify our BPI listings at ${BPI_DIRECTORY}`, size: 8.5, color: MUTED, gap: 8 },
+    { text: 'beyondGREEN biotech, Inc. makes plant-based foodservice and film products in Santa Ana, California, as an alternative to petroleum-based plastics. Questions about this pack: info@byndgrn.com or (866) 364-9466.', size: 8.5, color: MUTED },
+  ])
+  footer()
   return new Uint8Array(doc.output('arraybuffer') as ArrayBuffer)
 }
 
