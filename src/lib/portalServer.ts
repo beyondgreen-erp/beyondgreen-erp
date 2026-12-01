@@ -105,7 +105,7 @@ export function shell(inner: string, opts: ShellOpts = {}): string {
     + `<tr><td style="padding:30px 36px 8px;color:#16231c;font-size:15px;line-height:1.65">${inner}</td></tr>`
     // trust strip
     + `<tr><td style="padding:18px 36px 28px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${GL};border-radius:12px"><tr>`
-    + `<td style="padding:14px 18px;font-size:12px;color:${GD};line-height:1.5">&#127793; <strong>Made in Santa Ana, California.</strong> Plant-based, compostable products that are BPI certified, T&Uuml;V Austria certified and USDA BioPreferred.</td>`
+    + `<td style="padding:14px 18px;font-size:12px;color:${GD};line-height:1.5"><strong>Made in Santa Ana, California.</strong> Plant-based, compostable products that are BPI certified, T&Uuml;V Austria certified and USDA BioPreferred.</td>`
     + `</tr></table></td></tr>`
     // footer
     + `<tr><td style="background:${GD};padding:22px 36px;color:#cfe9da;font-size:12px;line-height:1.7">`
@@ -126,7 +126,7 @@ export function button(href: string, label: string): string {
 export function featureGrid(items: Array<[string, string, string]>): string {
   const cell = ([icon, title, text]: [string, string, string]) =>
     `<td width="50%" valign="top" style="padding:6px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f7faf8;border:1px solid #e3eee7;border-radius:12px"><tr><td style="padding:14px 14px 12px">`
-    + `<div style="font-size:22px;line-height:1">${icon}</div>`
+    + (icon ? `<div style="font-size:22px;line-height:1">${icon}</div>` : `<div style="width:28px;height:4px;border-radius:2px;background:${G}"></div>`)
     + `<div style="font-weight:700;font-size:14px;color:#16231c;margin:8px 0 2px">${esc(title)}</div>`
     + `<div style="font-size:12.5px;color:#5b6b62;line-height:1.5">${esc(text)}</div></td></tr></table></td>`
   let rows = ''
