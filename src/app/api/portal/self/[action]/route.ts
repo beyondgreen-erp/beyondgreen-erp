@@ -746,18 +746,18 @@ async function staffAction(action: string, body: any, staff: string): Promise<Ne
     const first = esc(((name || '').trim().split(/\s+/)[0]) || 'there')
     const sent = await emailClient(email, prospect ? `Your beyondGREEN quote is ready to review` : `Welcome to beyondGREEN, your client portal is ready`,
       eyebrow(prospect ? 'Your quote is ready' : 'Your client portal')
-      + `<h1 style="margin:0 0 12px;font-size:26px;line-height:1.25;color:#06512f;font-weight:800">${prospect ? `Hi ${first}, your quote is waiting! &#127881;` : `Welcome aboard, ${first}! &#127881;`}</h1>`
+      + `<h1 style="margin:0 0 12px;font-size:26px;line-height:1.25;color:#06512f;font-weight:800">${prospect ? `Hi ${first}, your quote is waiting.` : `Welcome aboard, ${first}!`}</h1>`
       + (prospect
         ? `<p style="margin:0 0 6px">We set up a private beyondGREEN portal for <strong>${esc(cu.company_name)}</strong>. Your quote is inside, ready to review and accept online. Once you order, the same portal gives you:</p>`
         : `<p style="margin:0 0 6px">Your private beyondGREEN portal for <strong>${esc(cu.company_name)}</strong> is ready. Everything about your account now lives in one place:</p>`)
       + featureGrid([
-          ['&#128666;', 'Track every order', 'From confirmation to production to delivery.'],
-          ['&#128260;', 'Reorder in a few clicks', 'Your products and pricing, ready to go.'],
-          ['&#129534;', 'Quotes and invoices', 'Review quotes and download invoices anytime.'],
-          ['&#128197;', 'Book a call', 'Pick a time that works for you.'],
+          ['', 'Track every order', 'From confirmation to production to delivery.'],
+          ['', 'Reorder in a few clicks', 'Your products and pricing, ready to go.'],
+          ['', 'Quotes and invoices', 'Review quotes and download invoices anytime.'],
+          ['', 'Book a call', 'Pick a time that works for you.'],
         ])
       + button(link, prospect ? 'Set your password and see your quote' : 'Set your password')
-      + `<p style="margin:0;font-size:12.5px;color:#6b7a71">&#128274; This invitation is just for you and expires in 7 days. Please do not forward it.</p>`,
+      + `<p style="margin:0;font-size:12.5px;color:#6b7a71">This invitation is just for you and expires in 7 days. Please do not forward it.</p>`,
       { hero: true, preheader: `Your beyondGREEN portal for ${cu.company_name} is ready. Set your password to get started.` })
     if (requestId && isUuid(requestId)) await admin.from('portal_access_requests').update({ status: 'Approved', customer_id: customerId, portal_client_id: clientId, reviewed_by: staff, reviewed_at: now }).eq('id', requestId)
     return J({ ok: true, sent, clientId })
