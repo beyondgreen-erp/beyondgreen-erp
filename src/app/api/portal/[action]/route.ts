@@ -3,7 +3,7 @@ import { createClient } from '@supabase/supabase-js'
 import { createServerClient } from '@supabase/ssr'
 import crypto from 'crypto'
 import { clientStage, type StageTone } from '@/lib/portalStages'
-import { likeExact, shell } from '@/lib/portalServer'
+import { likeExact, shell, button } from '@/lib/portalServer'
 
 const STAFF_DOMAINS = ['beyondgreenbiotech.com', 'byndgrn.com']
 
@@ -71,15 +71,6 @@ async function companyName(client: PortalClient): Promise<string | null> {
   return null
 }
 
-// Internal routing only (who receives client messages). Never sent to the client.
-const PORTAL_TEAM: { email: string; name: string; role: string }[] = [
-  { email: 'rudyp@beyondgreenbiotech.com', name: 'Rudy P.', role: 'Project Oversight Manager 1' },
-  { email: 'manish@beyondgreenbiotech.com', name: 'Manish P.', role: 'Project Manager 1' },
-  { email: 'dhanush.k@beyondgreenbiotech.com', name: 'Dhanush K.', role: 'Certifications & Compliance (BPI/TUV)' },
-  { email: 'shea@beyondgreenbiotech.com', name: 'Shea F.', role: 'Logistics Oversight Manager' },
-  { email: 'tiya@beyondgreenbiotech.com', name: 'Tiya P.', role: 'Content Creator' },
-]
-const TEAM_EMAILS = new Set(PORTAL_TEAM.map(m => m.email.toLowerCase()))
 
 // Verify a record belongs to this portal client; return a display label.
 async function ownsRecord(client: PortalClient, rt: string, rid: string): Promise<{ ok: boolean; label: string | null }> {
@@ -132,6 +123,41 @@ function milestoneEmailInner(project: string, prevLabel: string | null, label: s
     + `<div style="margin:0 0 16px">${flow}</div>`
     + `<p style="margin:0 0 18px;font-size:14px;line-height:1.6">Your project has moved to <strong>${esc(label)}</strong>. You can see the full timeline anytime in your portal.</p>`
     + `<div style="margin:0"><a href="${PORTAL_URL}/portal" style="display:inline-block;background:#037f4c;color:#ffffff;text-decoration:none;padding:11px 22px;border-radius:6px;font-size:14px;font-weight:600">View progress</a></div>`
+}
+
+
+// ── Client conversation (portal <-> team) ─────────────────────────────
+// Lives only in portal_conversation. Internal ERP comments and team DMs never reach the portal.
+// Client messages are emailed to the account's chosen team members; staff reply from the link in that email.
+async function conversationRecipients(clientId: string): Promise<string[]> {
+  const { data } = await admin.from('portal_clients').select('notify_emails').eq('id', clientId).maybeSingle()
+  const list = (((data as any)?.notify_emails || []) as string[]).map(e => String(e).trim().toLowerCase()).filter(e => /@/.test(e))
+  return list.length ? Array.from(new Set(list)) : [NOTIFY.toLowerCase()]
+}
+
+async function postClientMessage(client: PortalClient, content: string, rec?: { type: string; id: string; label: string | null }) {
+  const company = await companyName(client)
+  const { error } = await admin.from('portal_conversation').insert({
+    portal_client_id: client.id, customer_id: client.customer_id, record_type: rec?.type || null, record_id: rec?.id || null, record_label: rec?.label || null,
+    direction: 'in', author_email: client.email, author_name: client.name, content,
+  })
+  if (error) return false
+  const to = await conversationRecipients(client.id)
+  const replyUrl = `${SITE}/bizdev/client-portals/reply/${client.id}`
+  const who = company || client.name || client.email || 'A client'
+  const about = rec?.label ? ` about <strong>${esc(rec.label)}</strong>` : ''
+  for (const r of to) {
+    await admin.from('notifications').insert({ recipient_email: r, sender_email: client.email || 'client-portal', message: `${who}${rec?.label ? ' (' + rec.label + ')' : ''}: ${content.slice(0, 200)}`, page: 'Client Portal', is_read: false, context_url: replyUrl }).then(() => {}, () => {})
+  }
+  if (RESEND_API_KEY) {
+    const html = shell(`<p style="margin:0 0 6px;font-size:18px;font-weight:800;color:#06512f">New message from ${esc(who)}</p>`
+      + `<p style="margin:0 0 10px;font-size:14px">${esc(client.name || client.email || 'The client')} wrote in the client portal${about}:</p>`
+      + `<div style="background:#f5f6fa;border-left:3px solid #0b8a4f;padding:12px 16px;border-radius:0 8px 8px 0;font-size:14px;white-space:pre-wrap;line-height:1.55">${esc(content)}</div>`
+      + button(replyUrl, 'Reply to the client')
+      + `<p style="margin:0;font-size:12px;color:#6b7a71">Use the button to answer. Your reply is emailed to the client and shown in their portal. Internal ERP comments are never shared.</p>`)
+    await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ from: `beyondGREEN <${FROM_EMAIL}>`, to, subject: `Client message: ${who}${rec?.label ? ' · ' + rec.label : ''}`, html }) }).catch(() => {})
+  }
+  return true
 }
 
 export async function GET(req: NextRequest, { params }: { params: { action: string } }) {
@@ -396,19 +422,8 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
     const text = String(body.message || '').trim()
     if (!text) return NextResponse.json({ error: 'Please enter a message.' }, { status: 400 })
     if (text.length > 5000) return NextResponse.json({ error: 'Message is too long.' }, { status: 400 })
-    const company = await companyName(client)
-    await admin.from('portal_messages').insert({ portal_client_id: client.id, customer_id: client.customer_id, sender_name: client.name, sender_email: client.email, message: text })
-    await admin.from('notifications').insert({ recipient_email: NOTIFY, sender_email: client.email || 'client-portal', message: `${company || client.name || 'A client'}: ${text.slice(0, 240)}`, page: 'Client Portal', is_read: false, context_url: `${SITE}/bizdev/client-portals` })
-    if (RESEND_API_KEY) {
-      const html = `<div style="font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:0 auto;color:#1A1D2E">`
-        + `<h2 style="color:#037f4c;margin:0 0 6px;font-size:18px">New client portal message</h2>`
-        + `<p style="margin:0 0 12px;font-size:14px">From <strong>${esc(client.name || client.email || 'Client')}</strong>${company ? ` · ${esc(company)}` : ''} <span style="color:#6b7280">(${esc(client.email || '')})</span></p>`
-        + `<div style="background:#f5f6fa;border-left:3px solid #037f4c;padding:12px 16px;border-radius:0 8px 8px 0;font-size:14px;white-space:pre-wrap;line-height:1.5">${esc(text)}</div>`
-        + `<div style="margin:16px 0"><a href="${SITE}/bizdev/client-portals" style="display:inline-block;background:#037f4c;color:#ffffff;text-decoration:none;padding:10px 20px;border-radius:6px;font-size:14px;font-weight:600">Open in the ERP</a></div>`
-        + `<p style="margin:12px 0 0;font-size:12px;color:#9ca3af">Sent from the beyondGREEN client portal.</p></div>`
-      await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ from: `beyondGREEN <${FROM_EMAIL}>`, to: [NOTIFY], reply_to: client.email || undefined, bcc: ['Rudy@beyondgreenbiotech.com'], subject: `Client message — ${company || client.name || client.email}`, html }) }).catch(() => {})
-    }
-    return NextResponse.json({ ok: true })
+    const ok = await postClientMessage(client, text)
+    return ok ? NextResponse.json({ ok: true }) : NextResponse.json({ error: 'Could not send your message.' }, { status: 500 })
   }
 
   // ── Portal: list comments on one record (client + team thread) ──
@@ -419,13 +434,9 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
     const rt = String(body.record_type || ''); const rid = String(body.record_id || '')
     const own = await ownsRecord(client, rt, rid)
     if (!own.ok) return NextResponse.json({ error: 'not found' }, { status: 404 })
-    const { data } = await admin.from('comments').select('id, author_email, content, created_at').eq('record_type', rt).eq('record_id', rid).eq('client_visible', true).order('created_at', { ascending: true })
-    const clientEmail = (client.email || '').toLowerCase()
-    const items = ((data || []) as any[]).map(c => {
-      const email = String(c.author_email || '').toLowerCase()
-      const isStaff = STAFF_DOMAINS.includes(email.split('@')[1] || '')
-      return { id: c.id, content: c.content, date: c.created_at, mine: email === clientEmail && !isStaff, staff: isStaff, author: isStaff ? 'beyondGREEN team' : (email === clientEmail ? 'You' : (c.author_email || 'Client')) }
-    })
+    // Only the client conversation for this record. Internal ERP comments are never read here.
+    const { data } = await admin.from('portal_conversation').select('id, direction, content, created_at').eq('portal_client_id', client.id).eq('record_type', rt).eq('record_id', rid).order('created_at', { ascending: true })
+    const items = ((data || []) as any[]).map(c => ({ id: c.id, content: c.content, date: c.created_at, mine: c.direction === 'in', staff: c.direction === 'out', author: c.direction === 'out' ? 'beyondGREEN team' : 'You' }))
     return NextResponse.json({ comments: items })
   }
 
@@ -440,15 +451,9 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
     if (content.length > 5000) return NextResponse.json({ error: 'Comment is too long.' }, { status: 400 })
     const own = await ownsRecord(client, rt, rid)
     if (!own.ok) return NextResponse.json({ error: 'not found' }, { status: 404 })
-    const { data: ins, error } = await admin.from('comments').insert({ record_type: rt, record_id: rid, author_email: client.email, content, client_visible: true }).select('id, created_at').single()
-    if (error) return NextResponse.json({ error: 'Could not post comment.' }, { status: 500 })
-    const company = await companyName(client)
-    await admin.from('notifications').insert({ recipient_email: NOTIFY, sender_email: client.email || 'client-portal', message: `${company || client.name || 'Client'} commented on ${own.label}: ${content.slice(0, 200)}`, page: 'Client Portal', is_read: false, context_url: `${SITE}/bizdev/client-portals` }).then(() => {}, () => {})
-    if (RESEND_API_KEY) {
-      const html = shell(`<p style="margin:0 0 6px;font-size:16px;font-weight:700">New client comment</p><p style="margin:0 0 10px;font-size:14px">${esc(company || client.name || 'A client')} commented on <strong>${esc(own.label || 'a record')}</strong>:</p><div style="background:#f5f6fa;border-left:3px solid #037f4c;padding:12px 16px;border-radius:0 8px 8px 0;font-size:14px;white-space:pre-wrap">${esc(content)}</div><div style="margin:16px 0"><a href="${SITE}/bizdev/client-portals" style="display:inline-block;background:#037f4c;color:#fff;text-decoration:none;padding:10px 20px;border-radius:6px;font-weight:600">Open in the ERP</a></div>`)
-      await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ from: `beyondGREEN <${FROM_EMAIL}>`, to: [NOTIFY], reply_to: client.email || undefined, bcc: ['Rudy@beyondgreenbiotech.com'], subject: `Client comment — ${own.label || company || client.email}`, html }) }).catch(() => {})
-    }
-    return NextResponse.json({ ok: true, id: (ins as any)?.id, date: (ins as any)?.created_at })
+    const ok = await postClientMessage(client, content, { type: rt, id: rid, label: own.label })
+    if (!ok) return NextResponse.json({ error: 'Could not post comment.' }, { status: 500 })
+    return NextResponse.json({ ok: true, date: new Date().toISOString() })
   }
 
   // ── Portal: client edits the line items of an OPEN (non-accepted) RFQ ──
@@ -490,52 +495,53 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
     const client = await clientFromRequest(req)
     if (!client) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
     const body = await req.json().catch(() => ({})) as any
-    const kind = String(body.kind || 'direct')
     const content = String(body.content || '').trim()
     if (!content) return NextResponse.json({ error: 'Please enter a message.' }, { status: 400 })
     if (content.length > 5000) return NextResponse.json({ error: 'Message is too long.' }, { status: 400 })
-    void kind
-    const targets: string[] = PORTAL_TEAM.map(m => m.email.toLowerCase())
-    const company = await companyName(client)
-    const senderName = `${company || 'Client'}${client.name ? ` (${client.name})` : ''}`
-    const threadKey = `grp:${client.id}`
-    const rows = targets.map(t => ({ sender_email: client.email || 'client-portal', sender_name: senderName, recipient_email: t, content, thread_key: threadKey }))
-    await admin.from('direct_messages').insert(rows)
-    for (const t of targets) { await admin.from('notifications').insert({ recipient_email: t, sender_email: client.email || 'client-portal', message: `New message from ${company || client.name || 'a client'}: ${content.slice(0, 200)}`, page: 'Messages', is_read: false, type: 'message' }).then(() => {}, () => {}) }
-    if (RESEND_API_KEY) {
-      const isGroup = true
-      const html = shell(`<p style="margin:0 0 6px;font-size:16px;font-weight:700">New message from ${esc(company || 'a client')}</p><p style="margin:0 0 10px;font-size:14px">You received a new ${isGroup ? 'team ' : ''}message from <strong>${esc(company || client.name || 'a client')}</strong> in the client portal:</p><div style="background:#f5f6fa;border-left:3px solid #037f4c;padding:12px 16px;border-radius:0 8px 8px 0;font-size:14px;white-space:pre-wrap">${esc(content)}</div><div style="margin:16px 0"><a href="${SITE}/messages" style="display:inline-block;background:#037f4c;color:#fff;text-decoration:none;padding:10px 20px;border-radius:6px;font-weight:600">Open your messages</a></div>`)
-      await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ from: `beyondGREEN <${FROM_EMAIL}>`, to: targets, cc: [NOTIFY], reply_to: client.email || undefined, bcc: ['Rudy@beyondgreenbiotech.com'], subject: isGroup ? `New team message from ${company || client.name || 'client'}` : `New message from ${company || client.name || 'client'}`, html }) }).catch(() => {})
-    }
-    return NextResponse.json({ ok: true })
+    const ok = await postClientMessage(client, content)
+    return ok ? NextResponse.json({ ok: true }) : NextResponse.json({ error: 'Could not send your message.' }, { status: 500 })
   }
 
   // ── Portal: fetch a persistent message thread (1:1 with a member, or the whole-team group) ──
   if (action === 'thread') {
     const client = await clientFromRequest(req)
     if (!client) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
-    const body = await req.json().catch(() => ({})) as any
-    const kind = String(body.kind || 'direct')
-    const me = client.email || 'client-portal'
-    const meLower = me.toLowerCase()
-    const nameFor = (email: string) => ((email || '').toLowerCase() === meLower ? 'You' : 'beyondGREEN')
-    let msgs: any[] = []
-    if (kind === 'group' || kind === 'direct') {
-      const grpKey = `grp:${client.id}`
-      const { data: a } = await admin.from('direct_messages').select('id, sender_email, content, created_at').eq('thread_key', grpKey)
-      const { data: b } = await admin.from('direct_messages').select('id, sender_email, content, created_at').eq('recipient_email', me).is('thread_key', null)
-      const teamReplies = ((b || []) as any[]).filter(r => TEAM_EMAILS.has(String(r.sender_email).toLowerCase()))
-      const seen = new Set<string>()
-      msgs = [...((a || []) as any[]), ...teamReplies].filter(r => { if (seen.has(r.id)) return false; seen.add(r.id); return true })
-    } else {
-      const to = String(body.recipient_email || '').toLowerCase().trim()
-      if (!TEAM_EMAILS.has(to)) return NextResponse.json({ error: 'Unknown recipient.' }, { status: 400 })
-      const { data } = await admin.from('direct_messages').select('id, sender_email, content, created_at, thread_key').or(`and(sender_email.eq.${me},recipient_email.eq.${to}),and(sender_email.eq.${to},recipient_email.eq.${me})`)
-      msgs = ((data || []) as any[]).filter(r => !String(r.thread_key || '').startsWith('grp:'))
-    }
-    msgs.sort((x, y) => String(x.created_at).localeCompare(String(y.created_at)))
-    const items = msgs.map(r => ({ id: r.id, content: r.content, date: r.created_at, mine: String(r.sender_email).toLowerCase() === meLower, author: nameFor(r.sender_email) }))
+    const { data } = await admin.from('portal_conversation').select('id, direction, content, created_at, record_label').eq('portal_client_id', client.id).order('created_at', { ascending: true }).limit(500)
+    const items = ((data || []) as any[]).map(r => ({ id: r.id, content: r.record_label ? `[${r.record_label}] ${r.content}` : r.content, date: r.created_at, mine: r.direction === 'in', author: r.direction === 'out' ? 'beyondGREEN' : 'You' }))
     return NextResponse.json({ messages: items })
+  }
+
+  // Staff reply to a client (from the "Reply to the client" link in the notification email).
+  if (action === 'staff-reply') {
+    const staff = await staffEmail(req)
+    if (!staff) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
+    const body = await req.json().catch(() => ({})) as any
+    const clientId = String(body.clientId || '')
+    const content = String(body.content || '').trim()
+    if (!content) return NextResponse.json({ error: 'Please write a reply.' }, { status: 400 })
+    if (content.length > 5000) return NextResponse.json({ error: 'Reply is too long.' }, { status: 400 })
+    const { data: c } = await admin.from('portal_clients').select('id, email, name, company_name, customer_id, is_active').eq('id', clientId).maybeSingle()
+    const cl = c as any
+    if (!cl) return NextResponse.json({ error: 'Client not found.' }, { status: 404 })
+    let rec: { type: string | null; id: string | null; label: string | null } = { type: null, id: null, label: null }
+    if (body.replyTo) {
+      const { data: m } = await admin.from('portal_conversation').select('record_type, record_id, record_label').eq('id', String(body.replyTo)).eq('portal_client_id', cl.id).maybeSingle()
+      if (m) rec = { type: (m as any).record_type, id: (m as any).record_id, label: (m as any).record_label }
+    }
+    const { error } = await admin.from('portal_conversation').insert({ portal_client_id: cl.id, customer_id: cl.customer_id, record_type: rec.type, record_id: rec.id, record_label: rec.label, direction: 'out', author_email: staff, author_name: 'beyondGREEN', content, is_read: true })
+    if (error) return NextResponse.json({ error: 'Could not save the reply.' }, { status: 500 })
+    await admin.from('portal_conversation').update({ is_read: true }).eq('portal_client_id', cl.id).eq('direction', 'in').eq('is_read', false)
+    let sent = false
+    if (cl.email && cl.is_active) {
+      const first = esc(String(cl.name || '').trim().split(/\s+/)[0] || 'there')
+      sent = await sendClientEmail(cl.email, rec.label ? `Re: ${rec.label}` : 'A reply from beyondGREEN',
+        `<p style="margin:0 0 10px;font-size:18px;font-weight:800;color:#06512f">Hi ${first},</p>`
+        + `<p style="margin:0 0 10px;font-size:14px">Our team replied to your message${rec.label ? ` about <strong>${esc(rec.label)}</strong>` : ''}:</p>`
+        + `<div style="background:#f5f6fa;border-left:3px solid #0b8a4f;padding:12px 16px;border-radius:0 8px 8px 0;font-size:14px;white-space:pre-wrap;line-height:1.55">${esc(content)}</div>`
+        + button(`${PORTAL_URL}/portal`, 'Open your portal')
+        + `<p style="margin:0;font-size:12.5px;color:#6b7a71">You can reply in your portal or simply reply to this email.</p>`)
+    }
+    return NextResponse.json({ ok: true, sent })
   }
 
   // ── Staff: when a staff comment is posted in the ERP, email the connected portal client ──
