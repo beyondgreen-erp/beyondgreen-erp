@@ -207,7 +207,7 @@ export default function BrokerHome() {
               </summary>
               <div className="px-4 pb-3 pt-1 bg-[#FBFCFE]">
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-2 text-xs mb-2">
-                  <div><span className="text-gray-400">PO</span><br />{d.po_url ? <a href={d.po_url} target="_blank" rel="noopener noreferrer" className="text-[#3B6FE0] font-semibold hover:underline">📄 {d.po_number || 'View PO'}</a> : (d.po_number || <span className="text-gray-300">—</span>)}</div>
+                  <div><span className="text-gray-400">PO</span><br />{d.po_url ? <a href={d.po_url} target="_blank" rel="noopener noreferrer" className="text-[#3B6FE0] font-semibold hover:underline"> {d.po_number || 'View PO'}</a> : (d.po_number || <span className="text-gray-300">—</span>)}</div>
                   <div><span className="text-gray-400">Cost</span><br /><span className="text-gray-700">{d.cost != null ? money(d.cost) : '—'}</span></div>
                   <div><span className="text-gray-400">Selling</span><br /><span className="text-gray-700">{money(d.selling)}</span></div>
                   <div><span className="text-gray-400">Profit / Loss</span><br />{pl == null ? <span className="text-gray-300">—</span> : <span style={{ color: pl < 0 ? '#DC2626' : GREEN, fontWeight: 600 }}>{pl < 0 ? `-${money(Math.abs(pl))}` : money(pl)}</span>}</div>
@@ -231,7 +231,7 @@ export default function BrokerHome() {
                   </table>
                 ) : <p className="text-xs text-gray-400 py-1">{d.source === 'shipment' ? 'Historical shipment — no line items on file.' : 'No line items on this order.'}</p>}
                 <div className="mt-2">
-                  <button onClick={(e) => { e.preventDefault(); openComments(d.source === 'shipment' ? 'shipment' : 'sales_order', d.id, d.name) }} className="text-xs font-semibold text-[#3B6FE0] hover:underline">💬 Comment</button>
+                  <button onClick={(e) => { e.preventDefault(); openComments(d.source === 'shipment' ? 'shipment' : 'sales_order', d.id, d.name) }} className="text-xs font-semibold text-[#3B6FE0] hover:underline"> Comment</button>
                 </div>
               </div>
             </details>
@@ -331,9 +331,9 @@ export default function BrokerHome() {
                             </div>
                           )}
                           <div className="flex items-center gap-3 flex-wrap">
-                            <button onClick={() => openComments('quotation', r.id, r.name)} className="text-xs font-semibold text-[#3B6FE0] hover:underline">💬 Comment</button>
+                            <button onClick={() => openComments('quotation', r.id, r.name)} className="text-xs font-semibold text-[#3B6FE0] hover:underline"> Comment</button>
                             {String(r.status || '').toLowerCase() !== 'accepted' && !rfqEdit[r.id] && (
-                              <button onClick={() => startRfqEdit(r)} className="text-xs font-semibold text-[#B45309] hover:underline">✏️ Request changes to items</button>
+                              <button onClick={() => startRfqEdit(r)} className="text-xs font-semibold text-[#B45309] hover:underline"> Request changes to items</button>
                             )}
                           </div>
                           {rfqEdit[r.id] ? (
@@ -350,7 +350,7 @@ export default function BrokerHome() {
                                         <td className="py-1 pr-1"><input type="number" value={l.quantity ?? ''} onChange={e => updRfqLine(r.id, i, 'quantity', e.target.value)} className="w-16 border border-[#E4E6EE] rounded px-2 py-1 text-xs text-right" /></td>
                                         <td className="py-1 pr-1"><input value={l.unit ?? ''} onChange={e => updRfqLine(r.id, i, 'unit', e.target.value)} className="w-16 border border-[#E4E6EE] rounded px-2 py-1 text-xs" placeholder="ea" /></td>
                                         <td className="py-1 pr-1"><input type="number" value={l.pcs_per_case ?? ''} onChange={e => updRfqLine(r.id, i, 'pcs_per_case', e.target.value === '' ? null : parseFloat(e.target.value))} className="w-16 border border-[#E4E6EE] rounded px-2 py-1 text-xs text-right" /></td>
-                                        <td className="py-1 text-right"><button onClick={() => removeRfqLine(r.id, i)} className="text-red-500 text-xs px-1" title="Remove line">✕</button></td>
+                                        <td className="py-1 text-right"><button onClick={() => removeRfqLine(r.id, i)} className="text-red-500 text-xs px-1" title="Remove line"></button></td>
                                       </tr>
                                     ))}
                                   </tbody>
@@ -404,7 +404,7 @@ export default function BrokerHome() {
                               <p className="text-[10px] uppercase tracking-wider text-gray-400 font-bold mb-1">Art files</p>
                               <div className="flex flex-wrap gap-2">
                                 {r.art_files.map((a: any, i: number) => (
-                                  <a key={i} href={a.url || '#'} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-[#E4E6EE] text-[#3B6FE0] hover:bg-[#F2F6FF]">🎨 {a.name}</a>
+                                  <a key={i} href={a.url || '#'} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-[#E4E6EE] text-[#3B6FE0] hover:bg-[#F2F6FF]"> {a.name}</a>
                                 ))}
                               </div>
                             </div>

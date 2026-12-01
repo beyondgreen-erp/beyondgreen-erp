@@ -192,7 +192,7 @@ function Signups({ sb, toast }: { sb: Sb; toast: (m: string) => void }) {
                   {(['liftgate', 'appointment', 'residential', 'will_call'] as const).filter(k => ob[k]).length > 0 && <div><span className="text-gray-400">Delivery</span><br />{(['liftgate', 'appointment', 'residential', 'will_call'] as const).filter(k => ob[k]).map(k => ({ liftgate: 'Liftgate', appointment: 'Appointment', residential: 'Residential', will_call: 'Will call' } as any)[k]).join(', ')}</div>}
                 </div>
                 {(ob.trade_refs || []).filter((t: any) => t.company).length > 0 && <div className="mt-3 text-xs"><p className="text-gray-400">Trade references</p>{ob.trade_refs.filter((t: any) => t.company).map((t: any, i: number) => <p key={i}>{t.company} · {t.contact} · {t.phone} · {t.email}</p>)}</div>}
-                {(ob.files || []).length > 0 && <div className="mt-3 text-xs"><p className="text-gray-400">Documents</p>{ob.files.map((f: any) => <p key={f.path}><button onClick={() => openFile(f.path)} className="font-semibold hover:underline" style={{ color: GREEN }}>📎 {f.slot}: {f.name}</button></p>)}</div>}
+                {(ob.files || []).length > 0 && <div className="mt-3 text-xs"><p className="text-gray-400">Documents</p>{ob.files.map((f: any) => <p key={f.path}><button onClick={() => openFile(f.path)} className="font-semibold hover:underline" style={{ color: GREEN }}> {f.slot}: {f.name}</button></p>)}</div>}
                 {!Object.keys(ob).length && <p className="text-xs text-gray-400">No onboarding details yet.</p>}
               </div>
             )}
@@ -240,7 +240,7 @@ function Orders({ sb, toast }: { sb: Sb; toast: (m: string) => void }) {
               <p className="text-xs text-gray-500">Placed {fmt(r.created_at)}{r.requested_ship_date ? ` · ship by ${fmtDay(r.requested_ship_date)}` : ''} · <b>{r.status}</b>{r.converted_by ? ` by ${r.converted_by}` : ''}</p>
             </div>
             <div className="flex gap-2">
-              {r.po_storage_path && <button onClick={() => openPo(r.po_storage_path)} className="text-xs font-semibold rounded-lg px-3 py-1.5 border border-[#E4E6EE]" style={{ color: GREEN }}>📄 Open PO</button>}
+              {r.po_storage_path && <button onClick={() => openPo(r.po_storage_path)} className="text-xs font-semibold rounded-lg px-3 py-1.5 border border-[#E4E6EE]" style={{ color: GREEN }}> Open PO</button>}
               {r.status === 'Submitted' && <><button disabled={busy === r.id} onClick={() => decline(r)} className="text-xs font-semibold rounded-lg px-3 py-1.5 border border-[#E4E6EE] text-gray-500">Decline</button>
                 <button disabled={busy === r.id} onClick={() => convert(r)} className="text-xs font-semibold rounded-lg px-3 py-1.5 text-white" style={{ background: GREEN }}>{busy === r.id ? 'Creating…' : 'Create sales order'}</button></>}
               {r.sales_order_id && <a href={`/sales/orders?item=${r.sales_order_id}`} className="text-xs font-semibold rounded-lg px-3 py-1.5 border border-[#E4E6EE]" style={{ color: GREEN }}>Open SO</a>}
