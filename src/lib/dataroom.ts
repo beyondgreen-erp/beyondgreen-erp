@@ -14,7 +14,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'crypto'
 import { createSupabaseAdminClient } from '@/lib/supabaseAdmin'
-import { letterheadDocument, LH } from '@/lib/letterhead'
 
 export const DR_COOKIE = 'bg_dr'
 export const DR_BUCKET = 'dataroom'
@@ -113,18 +112,12 @@ export async function logEvent(e: { viewer_id?: string | null; email?: string | 
 
 // ── email ─────────────────────────────────────────────────────────────────────
 export function emailShell(title: string, inner: string) {
-  const logo = 'https://portal.byndgrn.com/letterhead-logo.png'
-  return `<!doctype html><html><body style="margin:0;background:#f4f6f5;font-family:Arial,Helvetica,sans-serif;color:#1F2937">
+  return `<!doctype html><html><body style="margin:0;background:#f4f6f5;font-family:'Segoe UI',Helvetica,Arial,sans-serif;color:#1a2b22">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:28px 12px">
-<table role="presentation" width="580" cellpadding="0" cellspacing="0" style="max-width:580px;background:#ffffff;border-radius:6px;border:1px solid #e3e8e5">
-<tr><td style="padding:24px 32px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
-<td valign="top"><img src="${logo}" width="150" alt="beyondGREEN biotech" style="display:block;width:150px;height:auto;border:0"></td>
-<td valign="top" align="right" style="font-size:11px;line-height:1.55;color:#6B7280"><b style="color:#1F2937;letter-spacing:1.5px;font-size:11.5px">${LH.name}</b><br>${LH.street}<br>${LH.city}<br><span style="color:#2ABF06">${LH.web}</span></td>
-</tr></table>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:12px"><tr><td width="49%" style="border-top:3px solid #2ABF06;font-size:0;line-height:0">&nbsp;</td><td width="2%"></td><td width="49%" style="border-top:1px solid #D1D5DB;font-size:0;line-height:0">&nbsp;</td></tr></table></td></tr>
-<tr><td style="padding:24px 32px 8px"><p style="margin:0 0 4px;font-size:11px;font-weight:700;letter-spacing:1.5px;color:#2ABF06">SECURE DATA ROOM</p><h1 style="margin:0 0 14px;font-size:21px;color:#1F2937">${esc(title)}</h1>${inner}</td></tr>
-<tr><td style="padding:10px 32px 4px;font-size:11.5px;color:#7b877f;line-height:1.5">Never share your codes with anyone, including beyondGREEN staff. If you did not expect this message, you can ignore it.</td></tr>
-<tr><td style="padding:14px 32px 22px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td style="border-top:1px solid #E5E7EB;padding-top:12px;font-size:10px;color:#6B7280;text-align:center;letter-spacing:.5px"><b style="color:#1F2937;letter-spacing:1.5px">${LH.name}</b> &nbsp;&nbsp; ${LH.street}, ${LH.cityShort} &nbsp;&nbsp; <span style="color:#2ABF06">${LH.web}</span></td></tr></table></td></tr>
+<table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:14px;border:1px solid #e3e8e5">
+<tr><td style="padding:22px 28px;border-bottom:1px solid #eef1ef"><span style="font-size:15px;font-weight:800;color:#0b6b3f">beyondGREEN</span><span style="font-size:13px;color:#6b7a71"> &nbsp;|&nbsp; Secure Data Room</span></td></tr>
+<tr><td style="padding:26px 28px 8px"><h1 style="margin:0 0 14px;font-size:21px;color:#0b3d24">${esc(title)}</h1>${inner}</td></tr>
+<tr><td style="padding:16px 28px 24px;font-size:11.5px;color:#7b877f;line-height:1.5">This message was sent by the beyondGREEN data room. If you did not expect it, you can ignore it. Never share your codes with anyone, including beyondGREEN staff.</td></tr>
 </table></td></tr></table></body></html>`
 }
 export async function sendMail(to: string[], subject: string, html: string): Promise<boolean> {
@@ -214,26 +207,4 @@ export async function allowedFolderIds(v: Viewer): Promise<Set<string> | null> {
   const walk = (id: string) => { if (out.has(id)) return; out.add(id); (kids[id] || []).forEach(walk) }
   v.folder_ids.forEach(walk)
   return out
-}
-
-// ── signed NDA on letterhead ──────────────────────────────────────────────────
-export async function ndaPdf(v: any): Promise<Uint8Array> {
-  const st = await settings()
-  const text = String(v.nda_text_snapshot || st.nda_text)
-  const when = v.nda_accepted_at ? new Date(v.nda_accepted_at).toISOString().replace('T', ' ').slice(0, 16) + ' UTC' : ''
-  const doc = await letterheadDocument([
-    { text: 'CONFIDENTIALITY AGREEMENT - DATA ROOM ACCESS', bold: true, size: 13, gapAfter: 4 },
-    { text: `Version ${v.nda_version || st.nda_version}`, size: 8.5, color: LH.gray, gapAfter: 14 },
-    { text: text.replace(/^CONFIDENTIALITY AGREEMENT\s*\n+/i, ''), size: 9.5, gapAfter: 18 },
-    { text: 'ACCEPTED ELECTRONICALLY', bold: true, size: 9, color: LH.green, gapAfter: 4 },
-    { text: `Signed by (typed name): ${v.nda_name || '-'}`, size: 10, gapAfter: 0 },
-    { text: `Email: ${v.email}`, size: 10, gapAfter: 0 },
-    { text: `Company: ${v.company || '-'}`, size: 10, gapAfter: 0 },
-    { text: `Date and time: ${when}`, size: 10, gapAfter: 0 },
-    { text: `IP address: ${v.nda_ip || 'unknown'}`, size: 10, gapAfter: 10 },
-    { text: 'The signer verified their email with a one-time code and their identity with an authenticator app before accepting. This record was generated by the beyondGREEN data room.', size: 8, color: LH.gray },
-  ], `Signed electronically by ${v.nda_name || v.email} (${v.email}) on ${when}.`)
-  doc.setTitle('beyondGREEN Data Room - Signed Confidentiality Agreement')
-  doc.setAuthor('beyondGREEN biotech, Inc.')
-  return doc.save()
 }
