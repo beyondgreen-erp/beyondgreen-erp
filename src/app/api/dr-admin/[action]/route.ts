@@ -1,0 +1,320 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
+/**
+ * Data room - admin side (ERP only, never reachable from the portal host).
+ * Caller must be (1) a signed-in ERP user, (2) on dr_admins, and (3) on a session that passed the
+ * ERP's emailed 2-step check. Every change is written to the append-only audit log.
+ */
+import { NextRequest, NextResponse } from 'next/server'
+import { createSupabaseServerClient } from '@/lib/supabase'
+import {
+  db, json, esc, sha, newToken, logEvent, emailShell, sendMail, settings, revokeSessions, setSessionCookie,
+  DR_BUCKET, DR_URL, ndaPdf,
+} from '@/lib/dataroom'
+
+export const dynamic = 'force-dynamic'
+export const maxDuration = 60
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
+const str = (v: any, n = 200) => String(v ?? '').trim().slice(0, n)
+const KINDS = ['Investor', 'Lender', 'Advisor', 'Board', 'Other']
+
+function sessionIdOf(token?: string | null): string | null {
+  try {
+    const p = JSON.parse(Buffer.from((token || '').split('.')[1].replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8'))
+    return typeof p.session_id === 'string' ? p.session_id : null
+  } catch { return null }
+}
+
+async function gate(): Promise<{ email: string } | NextResponse> {
+  const sb = await createSupabaseServerClient()
+  const { data: u } = await sb.auth.getUser()
+  const email = (u.user?.email || '').toLowerCase()
+  if (!email) return json({ error: 'Sign in to the ERP first.' }, 401)
+  const { data: m } = await db().from('dr_admins').select('email').eq('email', email).maybeSingle()
+  if (!m) return json({ error: 'The data room is private. Ask Rudy for access.', admin: false }, 403)
+  const { data: setting } = await db().from('erp_settings').select('value').eq('key', 'staff_2fa').maybeSingle()
+  const twoStep = String((setting as any)?.value ?? 'on').replace(/"/g, '').trim() !== 'off'
+  if (twoStep) {
+    const { data: s } = await sb.auth.getSession()
+    const sid = sessionIdOf(s.session?.access_token)
+    const { data: ok } = sid ? await db().from('staff_verified_sessions').select('session_id').eq('session_id', sid).is('revoked_at', null).maybeSingle() : { data: null }
+    if (!ok) return json({ error: 'Confirm this device with your ERP sign-in code first (sign out and back in).' }, 401)
+  }
+  return { email }
+}
+
+const audit = (actor: string, event: string, details: any, req: NextRequest, extra: any = {}) =>
+  logEvent({ event: 'admin_' + event, actor, details, ...extra }, req)
+
+export async function GET(req: NextRequest, { params }: { params: { action: string } }) {
+  const g = await gate()
+  if (g instanceof NextResponse) return g
+  const a = params.action
+
+  if (a === 'overview') {
+    const [st, fo, fi, vw, ev] = await Promise.all([
+      settings(),
+      db().from('dr_folders').select('*').eq('is_active', true).order('sort').order('name'),
+      db().from('dr_files').select('*').eq('is_active', true).order('sort').order('name'),
+      db().from('dr_viewers').select('id,email,name,company,kind,folder_ids,can_download,expires_at,is_active,totp_enabled_at,nda_accepted_at,nda_version,nda_name,locked_until,invited_at,invited_by,last_login_at,notes,created_at').order('created_at', { ascending: false }),
+      db().from('dr_events').select('viewer_id,event,file_id,created_at').in('event', ['view', 'download', 'login']).order('created_at', { ascending: false }).limit(5000),
+    ])
+    const stats: Record<string, { views: number; downloads: number; last: string | null; viewers: Set<string> }> = {}
+    const vstats: Record<string, { views: number; downloads: number; logins: number; last: string | null }> = {}
+    for (const e of (ev.data || []) as any[]) {
+      if (e.file_id) {
+        const x = (stats[e.file_id] ||= { views: 0, downloads: 0, last: null, viewers: new Set() })
+        if (e.event === 'view') x.views++
+        if (e.event === 'download') x.downloads++
+        if (!x.last) x.last = e.created_at
+        if (e.viewer_id) x.viewers.add(e.viewer_id)
+      }
+      if (e.viewer_id) {
+        const y = (vstats[e.viewer_id] ||= { views: 0, downloads: 0, logins: 0, last: null })
+        if (e.event === 'view') y.views++
+        if (e.event === 'download') y.downloads++
+        if (e.event === 'login') y.logins++
+        if (!y.last) y.last = e.created_at
+      }
+    }
+    const files = ((fi.data || []) as any[]).map(f => ({ ...f, storage_path: undefined, stats: stats[f.id] ? { views: stats[f.id].views, downloads: stats[f.id].downloads, last: stats[f.id].last, people: stats[f.id].viewers.size } : { views: 0, downloads: 0, last: null, people: 0 } }))
+    const viewers = ((vw.data || []) as any[]).map(v => ({ ...v, nda_current: !!v.nda_accepted_at && (v.nda_version || 0) >= st.nda_version, stats: vstats[v.id] || { views: 0, downloads: 0, logins: 0, last: null } }))
+    return json({ me: g.email, settings: st, folders: fo.data || [], files, viewers })
+  }
+
+  if (a === 'events') {
+    const q = req.nextUrl.searchParams
+    let query = db().from('dr_events').select('id,viewer_id,email,event,file_id,file_name,ip,ua,details,actor,created_at').order('created_at', { ascending: false }).limit(Math.min(Number(q.get('limit')) || 500, 5000))
+    const viewer = q.get('viewer'), file = q.get('file'), type = q.get('type')
+    if (viewer && UUID.test(viewer)) query = query.eq('viewer_id', viewer)
+    if (file && UUID.test(file)) query = query.eq('file_id', file)
+    if (type === 'access') query = query.in('event', ['view', 'download', 'denied'])
+    if (type === 'security') query = query.in('event', ['login', 'logout', 'code_sent', 'start_refused', 'failed_email_code', 'failed_authenticator', 'locked', 'nda_accepted', 'email_code_ok'])
+    if (type === 'admin') query = query.like('event', 'admin_%')
+    const { data } = await query
+    if (q.get('format') === 'csv') {
+      const rows = [['Time (UTC)', 'Event', 'Person', 'File', 'IP', 'Device', 'By', 'Details']]
+      for (const e of (data || []) as any[]) rows.push([e.created_at, e.event, e.email || '', e.file_name || '', e.ip || '', e.ua || '', e.actor || '', e.details ? JSON.stringify(e.details) : ''])
+      const csv = rows.map(r => r.map(c => '"' + String(c).replace(/"/g, '""') + '"').join(',')).join('\n')
+      await audit(g.email, 'exported_log', { rows: rows.length - 1 }, req)
+      return new NextResponse(csv, { headers: { 'Content-Type': 'text/csv', 'Content-Disposition': `attachment; filename="data-room-activity-${new Date().toISOString().slice(0, 10)}.csv"`, 'Cache-Control': 'no-store' } })
+    }
+    return json({ events: data || [] })
+  }
+
+  if (a === 'nda-pdf') {
+    const id = req.nextUrl.searchParams.get('id') || ''
+    if (!UUID.test(id)) return json({ error: 'Not found.' }, 404)
+    const { data: v } = await db().from('dr_viewers').select('*').eq('id', id).maybeSingle()
+    if (!(v as any)?.nda_accepted_at) return json({ error: 'This person has not accepted the NDA yet.' }, 404)
+    const bytes = await ndaPdf(v)
+    await audit(g.email, 'downloaded_signed_nda', {}, req, { viewer_id: id, email: (v as any).email })
+    return new NextResponse(Buffer.from(bytes), { headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="NDA-${String((v as any).email).replace(/[^a-z0-9.@_-]/gi, '')}.pdf"`, 'Cache-Control': 'no-store' } })
+  }
+
+  if (a === 'file-open') {
+    // Staff opening the original (not watermarked) file. Logged.
+    const id = req.nextUrl.searchParams.get('id') || ''
+    if (!UUID.test(id)) return json({ error: 'Not found.' }, 404)
+    const { data: f } = await db().from('dr_files').select('id,name,storage_path').eq('id', id).maybeSingle()
+    if (!f) return json({ error: 'Not found.' }, 404)
+    const { data: s } = await db().storage.from(DR_BUCKET).createSignedUrl((f as any).storage_path, 60)
+    await audit(g.email, 'opened_original', { name: (f as any).name }, req, { file_id: id, file_name: (f as any).name })
+    return s?.signedUrl ? NextResponse.redirect(s.signedUrl, 302) : json({ error: 'Could not open.' }, 500)
+  }
+
+  return json({ error: 'Not found.' }, 404)
+}
+
+export async function POST(req: NextRequest, { params }: { params: { action: string } }) {
+  const g = await gate()
+  if (g instanceof NextResponse) return g
+  const me = g.email
+  const a = params.action
+  const b = await req.json().catch(() => ({} as any))
+
+  if (a === 'folder-save') {
+    const name = str(b.name, 120)
+    if (!name) return json({ error: 'Name the folder.' }, 400)
+    const parent = b.parent_id && UUID.test(b.parent_id) ? b.parent_id : null
+    if (b.id && UUID.test(b.id)) {
+      if (parent === b.id) return json({ error: 'A folder cannot sit inside itself.' }, 400)
+      await db().from('dr_folders').update({ name, parent_id: parent, sort: Number(b.sort) || 0 }).eq('id', b.id)
+      await audit(me, 'folder_saved', { name }, req, { folder_id: b.id })
+      return json({ ok: true })
+    }
+    const { data } = await db().from('dr_folders').insert({ name, parent_id: parent, sort: Number(b.sort) || 0, created_by: me }).select('id').single()
+    await audit(me, 'folder_created', { name }, req, { folder_id: (data as any)?.id })
+    return json({ ok: true, id: (data as any)?.id })
+  }
+
+  if (a === 'folder-remove') {
+    if (!UUID.test(b.id || '')) return json({ error: 'Not found.' }, 400)
+    const [{ count: files }, { count: subs }] = await Promise.all([
+      db().from('dr_files').select('id', { count: 'exact', head: true }).eq('folder_id', b.id).eq('is_active', true),
+      db().from('dr_folders').select('id', { count: 'exact', head: true }).eq('parent_id', b.id).eq('is_active', true),
+    ])
+    if ((files || 0) + (subs || 0) > 0) return json({ error: 'Move or remove the files and subfolders in it first.' }, 400)
+    await db().from('dr_folders').update({ is_active: false }).eq('id', b.id)
+    await audit(me, 'folder_removed', {}, req, { folder_id: b.id })
+    return json({ ok: true })
+  }
+
+  // Step 1 of an upload: a one-time upload link straight to the private bucket (no size limit from our server).
+  if (a === 'upload-url') {
+    const name = str(b.name, 200).replace(/[\\/]/g, '-')
+    if (!name) return json({ error: 'No file name.' }, 400)
+    const ext = (name.match(/\.[A-Za-z0-9]{1,8}$/)?.[0] || '').toLowerCase()
+    const path = `files/${new Date().toISOString().slice(0, 7)}/${newToken().slice(0, 24)}${ext}`
+    const { data, error } = await db().storage.from(DR_BUCKET).createSignedUploadUrl(path)
+    if (error || !data) return json({ error: 'Could not start the upload.' }, 500)
+    return json({ path, token: data.token })
+  }
+
+  // Step 2: record the uploaded file.
+  if (a === 'file-register') {
+    const path = str(b.path, 300)
+    if (!/^files\/\d{4}-\d{2}\/[A-Za-z0-9_-]{24}(\.[a-z0-9]{1,8})?$/.test(path)) return json({ error: 'Bad upload.' }, 400)
+    const folder = b.folder_id && UUID.test(b.folder_id) ? b.folder_id : null
+    const row = { folder_id: folder, name: str(b.name, 200), storage_path: path, size_bytes: Number(b.size) || null, mime: str(b.mime, 120) || null, allow_download: !!b.allow_download, watermark: b.watermark !== false, description: str(b.description, 500) || null, uploaded_by: me }
+    const { data, error } = await db().from('dr_files').insert(row).select('id').single()
+    if (error) return json({ error: error.message }, 500)
+    await audit(me, 'file_uploaded', { name: row.name, size: row.size_bytes, download: row.allow_download }, req, { file_id: (data as any).id, file_name: row.name, folder_id: folder })
+    return json({ ok: true, id: (data as any).id })
+  }
+
+  if (a === 'file-update') {
+    if (!UUID.test(b.id || '')) return json({ error: 'Not found.' }, 400)
+    const patch: any = {}
+    if ('name' in b) patch.name = str(b.name, 200)
+    if ('folder_id' in b) patch.folder_id = b.folder_id && UUID.test(b.folder_id) ? b.folder_id : null
+    if ('allow_download' in b) patch.allow_download = !!b.allow_download
+    if ('watermark' in b) patch.watermark = !!b.watermark
+    if ('description' in b) patch.description = str(b.description, 500) || null
+    await db().from('dr_files').update(patch).eq('id', b.id)
+    await audit(me, 'file_updated', patch, req, { file_id: b.id, file_name: patch.name || null })
+    return json({ ok: true })
+  }
+
+  if (a === 'file-remove') {
+    if (!UUID.test(b.id || '')) return json({ error: 'Not found.' }, 400)
+    // Hidden from everyone at once. The stored copy is kept so the audit trail still points to what was shared.
+    const { data: f } = await db().from('dr_files').select('name').eq('id', b.id).maybeSingle()
+    await db().from('dr_files').update({ is_active: false }).eq('id', b.id)
+    await audit(me, 'file_removed', {}, req, { file_id: b.id, file_name: (f as any)?.name || null })
+    return json({ ok: true })
+  }
+
+  if (a === 'viewer-save') {
+    const email = str(b.email, 200).toLowerCase()
+    if (!EMAIL_RE.test(email)) return json({ error: 'Enter a valid email.' }, 400)
+    const folders = Array.isArray(b.folder_ids) ? b.folder_ids.filter((x: any) => UUID.test(String(x))) : []
+    const row: any = {
+      email, name: str(b.name, 120) || null, company: str(b.company, 160) || null,
+      kind: KINDS.includes(b.kind) ? b.kind : 'Investor',
+      folder_ids: folders.length ? folders : null, can_download: b.can_download !== false,
+      expires_at: b.expires_at ? new Date(b.expires_at).toISOString() : null,
+      notes: str(b.notes, 1000) || null,
+    }
+    if (b.id && UUID.test(b.id)) {
+      const { data: before } = await db().from('dr_viewers').select('email').eq('id', b.id).maybeSingle()
+      if ((before as any)?.email && (before as any).email.toLowerCase() !== email) {
+        // A new email is a new person: their old authenticator and sessions no longer apply.
+        row.totp_secret_enc = null; row.totp_enabled_at = null; row.totp_last_step = null
+        await revokeSessions(b.id)
+      }
+      const { error } = await db().from('dr_viewers').update(row).eq('id', b.id)
+      if (error) return json({ error: /duplicate|unique/i.test(error.message) ? 'That email already has access.' : error.message }, 400)
+      await audit(me, 'viewer_updated', { ...row }, req, { viewer_id: b.id, email })
+      return json({ ok: true, id: b.id })
+    }
+    const { data, error } = await db().from('dr_viewers').insert({ ...row, created_by: me }).select('id').single()
+    if (error) return json({ error: /duplicate|unique/i.test(error.message) ? 'That email already has access.' : error.message }, 400)
+    await audit(me, 'viewer_added', row, req, { viewer_id: (data as any).id, email })
+    return json({ ok: true, id: (data as any).id })
+  }
+
+  if (['viewer-invite', 'viewer-revoke', 'viewer-restore', 'viewer-reset-2fa', 'viewer-unlock', 'viewer-end-sessions', 'preview'].includes(a)) {
+    if (!UUID.test(b.id || '')) return json({ error: 'Not found.' }, 400)
+    const { data: v } = await db().from('dr_viewers').select('*').eq('id', b.id).maybeSingle()
+    const vv = v as any
+    if (!vv) return json({ error: 'Not found.' }, 404)
+
+    if (a === 'viewer-invite') {
+      if (!vv.is_active) return json({ error: 'Restore this person first.' }, 400)
+      const st = await settings()
+      const first = esc((vv.name || '').split(' ')[0] || 'there')
+      const html = emailShell(`You have access to the ${st.room_name}`, `<p style="font-size:14px;line-height:1.6;margin:0 0 12px">Hi ${first}, beyondGREEN biotech has given you secure access to its data room${vv.company ? ' for ' + esc(vv.company) : ''}.</p>
+<p style="font-size:14px;line-height:1.6;margin:0 0 6px"><b>How sign-in works (every visit):</b></p>
+<ol style="font-size:14px;line-height:1.7;margin:0 0 14px;padding-left:20px"><li>Enter this email address. We email you a one-time code.</li><li>Enter the code from your authenticator app (Google Authenticator, Microsoft Authenticator, Authy or 1Password). The first time, you scan a QR code to set it up.</li><li>The first time, you also accept the confidentiality terms.</li></ol>
+<table role="presentation" cellpadding="0" cellspacing="0" style="margin:18px 0"><tr><td style="border-radius:999px;background:#0b8a4f"><a href="${DR_URL}" style="display:inline-block;padding:13px 28px;color:#fff;text-decoration:none;font-size:15px;font-weight:700">Open the data room &rarr;</a></td></tr></table>
+<p style="font-size:12.5px;line-height:1.6;margin:0;color:#6b7a71">Access is personal to you. Every view and download is recorded, and documents carry a watermark with your name and email.${vv.expires_at ? ' Your access ends on ' + esc(new Date(vv.expires_at).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })) + '.' : ''}</p>`)
+      const ok = await sendMail([vv.email], `Your access to the ${st.room_name}`, html)
+      if (!ok) return json({ error: 'The invitation email could not be sent. Please try again.' }, 502)
+      await db().from('dr_viewers').update({ invited_at: new Date().toISOString(), invited_by: me }).eq('id', vv.id)
+      await audit(me, 'viewer_invited', {}, req, { viewer_id: vv.id, email: vv.email })
+      return json({ ok: true })
+    }
+    if (a === 'viewer-revoke') {
+      await db().from('dr_viewers').update({ is_active: false }).eq('id', vv.id)
+      await revokeSessions(vv.id)
+      await audit(me, 'viewer_revoked', {}, req, { viewer_id: vv.id, email: vv.email })
+      return json({ ok: true })
+    }
+    if (a === 'viewer-restore') {
+      await db().from('dr_viewers').update({ is_active: true, locked_until: null, failed_count: 0 }).eq('id', vv.id)
+      await audit(me, 'viewer_restored', {}, req, { viewer_id: vv.id, email: vv.email })
+      return json({ ok: true })
+    }
+    if (a === 'viewer-reset-2fa') {
+      await db().from('dr_viewers').update({ totp_secret_enc: null, totp_enabled_at: null, totp_last_step: null }).eq('id', vv.id)
+      await revokeSessions(vv.id)
+      await audit(me, 'viewer_authenticator_reset', {}, req, { viewer_id: vv.id, email: vv.email })
+      return json({ ok: true })
+    }
+    if (a === 'viewer-unlock') {
+      await db().from('dr_viewers').update({ locked_until: null, failed_count: 0 }).eq('id', vv.id)
+      await audit(me, 'viewer_unlocked', {}, req, { viewer_id: vv.id, email: vv.email })
+      return json({ ok: true })
+    }
+    if (a === 'viewer-end-sessions') {
+      await revokeSessions(vv.id)
+      await audit(me, 'viewer_sessions_ended', {}, req, { viewer_id: vv.id, email: vv.email })
+      return json({ ok: true })
+    }
+    if (a === 'preview') {
+      // See exactly what this person sees. Staff previews are labeled in the log and skip the NDA.
+      const token = newToken()
+      await db().from('dr_sessions').insert({ token_hash: sha(token), viewer_id: vv.id, stage: 'full', preview_by: me, expires_at: new Date(Date.now() + 2 * 3600000).toISOString() })
+      await audit(me, 'preview_started', {}, req, { viewer_id: vv.id, email: vv.email })
+      return setSessionCookie(json({ ok: true, url: '/dataroom' }), token)
+    }
+  }
+
+  if (a === 'settings-save') {
+    const st = await settings()
+    const name = str(b.room_name, 120) || st.room_name
+    const nda = String(b.nda_text ?? st.nda_text).slice(0, 20000)
+    const changed = nda.trim() !== st.nda_text.trim()
+    const now = new Date().toISOString()
+    await db().from('dr_settings').upsert([
+      { key: 'room_name', value: name, updated_by: me, updated_at: now },
+      { key: 'nda_text', value: nda, updated_by: me, updated_at: now },
+      { key: 'nda_version', value: changed ? st.nda_version + 1 : st.nda_version, updated_by: me, updated_at: now },
+    ])
+    await audit(me, 'settings_saved', { room_name: name, nda_changed: changed, nda_version: changed ? st.nda_version + 1 : st.nda_version }, req)
+    return json({ ok: true, nda_version: changed ? st.nda_version + 1 : st.nda_version })
+  }
+
+  if (a === 'admin-add') {
+    const email = str(b.email, 200).toLowerCase()
+    if (!/@(beyondgreenbiotech|byndgrn)\.com$/.test(email)) return json({ error: 'Only beyondGREEN staff emails can manage the data room.' }, 400)
+    await db().from('dr_admins').upsert({ email, name: str(b.name, 80) || null })
+    await audit(me, 'manager_added', { email }, req)
+    return json({ ok: true })
+  }
+
+  return json({ error: 'Not found.' }, 404)
+}
+
