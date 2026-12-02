@@ -26,6 +26,7 @@ const TYPE_CFG: Record<string, { icon: string; color: string; bg: string; label:
   meeting:   { icon: 'M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z', color: 'text-amber-400',  bg: 'bg-amber-500/10',  label: 'Meeting' },
   note:      { icon: 'M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z', color: 'text-gray-400',   bg: 'bg-gray-500/10',   label: 'Note' },
   in_person: { icon: 'M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z', color: 'text-teal-400',   bg: 'bg-teal-500/10',   label: 'In Person' },
+  'Client Portal': { icon: 'M12 3l8 4v5c0 5-3.4 8.4-8 9-4.6-.6-8-4-8-9V7l8-4zm-3 9l2 2 4-4', color: 'text-[#037f4c]', bg: 'bg-[#E9F5EE]', label: 'Client Portal' },
   other:     { icon: 'M5 12h.01M12 12h.01M19 12h.01M6 12a1 1 0 11-2 0 1 1 0 012 0zm7 0a1 1 0 11-2 0 1 1 0 012 0zm7 0a1 1 0 11-2 0 1 1 0 012 0z', color: 'text-slate-400',  bg: 'bg-slate-500/10',  label: 'Other' },
 }
 
@@ -39,7 +40,7 @@ const ALL_TYPES = [
   { value: 'other', label: '📋 Other' },
 ]
 
-const FILTERS = ['all', 'call', 'email', 'text', 'meeting', 'note', 'in_person']
+const FILTERS = ['all', 'call', 'email', 'text', 'meeting', 'note', 'in_person', 'Client Portal']
 
 function timeAgo(ts: string): string {
   const diff = Date.now() - new Date(ts).getTime()
