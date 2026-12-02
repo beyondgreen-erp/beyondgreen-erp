@@ -27,6 +27,7 @@ function table(hdr: string[], rows: string[][], aligns?: string[], totalLast = f
 // Free text typed in the ERP: paragraphs on blank lines, single newlines kept as breaks.
 const notes = (t?: string) => (t || '').trim() ? (t || '').trim().split(/\n\s*\n/).map(x => p(esc(x).replace(/\n/g, '<br>'))).join('') : ''
 const wkn = (abs: number) => abs > 52 ? abs - 52 : abs
+const wkRange = (ws: number[]) => ws.length <= 1 ? `WK ${wkn(ws[0])}` : `WK ${wkn(ws[0])} to WK ${wkn(ws[ws.length - 1])}`
 const noDash = (s: string) => s.replace(/—/g, ', ').replace(/–/g, ' to ')
 
 export function subjectFor(R: Results) {
@@ -53,6 +54,17 @@ export function buildEmailHtml(R: Results, S: Settings, I: WeeklyInputs): string
   }
 
   // ---- service ----
+  const extraSection = () => {
+    if (!N.other?.trim()) return
+    B.push(h(N.otherTitle?.trim() || 'Other updates'))
+    const paras = N.other.trim().split(/\n\s*\n/)
+    for (const para of paras) {
+      const lines = para.split('\n').filter(Boolean)
+      if (lines.every(l => /^[-*•]\s+/.test(l))) B.push(ul(lines.map(l => esc(l.replace(/^[-*•]\s*/, '')))))
+      else B.push(notes(para))
+    }
+  }
+  extraSection()
   B.push(h(`Service performance, ${R.reportDate.slice(0, 4)} to date`))
   B.push(p(`Every Walmart purchase order shipped in ${R.reportDate.slice(0, 4)} has shipped complete, with no cuts and no short ships: ${n(R.ytd.shipped)} units across ${n(R.ytd.posShipped)} POs, and ${R.ytd.fullWeeks} consecutive full weeks at 100% fill (WK 1 through WK ${R.ytd.fullWeeks}).${R.ytd.posOpen ? ` ${R.ytd.posOpen} PO${R.ytd.posOpen === 1 ? ' is' : 's are'} open on the pickup side and listed below.` : ''}`))
   if (R.pushbacks.length) {
@@ -89,11 +101,14 @@ export function buildEmailHtml(R: Results, S: Settings, I: WeeklyInputs): string
 
   // ---- safety stock ----
   B.push(h('Safety stock position'))
-  B.push(p(`Carrying last week’s position forward on the same rolling basis, after the full WK ${ow} order ships:`))
-  B.push(table(['All 7 items', 'Units'], [[`Opening position, after WK ${ow - 1} POs`, n(R.position.openingTotal)], [`Add: production ${md(R.prodWindow.from)} to ${md(R.prodWindow.to)}`, n(R.position.productionTotal)], [`Less: WK ${ow} POs (placed ${md(R.orderDate)})`, `(${n(R.position.shippingTotal)})`], [`Position after WK ${ow} POs ship`, n(R.position.closingTotal)]], undefined, true))
+  const nwkWords = ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight']; const nwk = nwkWords[R.forecast.window.length] || String(R.forecast.window.length)
+  const pwl = wkRange(R.position.weeks), multi = R.position.weeks.length > 1
+  const priorUpd = I.priorReportDate ? `the position from our ${md(I.priorReportDate)} update` : 'last week’s position'
+  B.push(p(`Carrying ${priorUpd} forward on the same rolling basis, after the full ${pwl} order${multi ? 's' : ''} ship${multi ? '' : 's'}:`))
+  B.push(table(['All 7 items', 'Units'], [[`Opening position, after WK ${wkn(R.position.priorOrderWeek)} POs`, n(R.position.openingTotal)], [`Add: production ${md(R.prodWindow.from)} to ${md(R.prodWindow.to)}`, n(R.position.productionTotal)], [`Less: ${pwl} POs${multi ? '' : ` (placed ${md(R.orderDate)})`}`, `(${n(R.position.shippingTotal)})`], [`Position after ${pwl} POs ship`, n(R.position.closingTotal)]], undefined, true))
   const neg = R.requirement.filter(r => r.position < 0)
   const ws = R.reqTotals.weeksSupply, wsp = R.reqTotals.weeksSupplySp
-  B.push(p(`At the current ${S.stores.base} stores the three-week requirement is ${n(R.reqTotals.req3)} units, so the position is ${ws === null ? '' : ws.toFixed(1)} weeks of supply. Against the supply plan, which averages ${n(R.reqTotals.spAvg)} units a week over the next eight order weeks, the position is ${wsp === null ? '' : wsp.toFixed(1)} weeks.${neg.length ? ` ${neg.map(r => `${SKU_NAME[r.sku]} (${paren(r.position)})`).join(' and ')} ${neg.length === 1 ? 'is' : 'are'} negative on paper while production catches up ahead of the pickups.` : ''}${comp.length ? ` ${comp.map(c => `${SKU_NAME[c.sku]} is at ${n(c.position)}`).join(' and ')} going into the store increase.` : ''}`))
+  B.push(p(`At the current ${S.stores.base} stores the three-week requirement is ${n(R.reqTotals.req3)} units, so the position is ${ws === null ? '' : ws.toFixed(1)} weeks of supply. Against the supply plan, which averages ${n(R.reqTotals.spAvg)} units a week over the next ${nwk} order weeks, the position is ${wsp === null ? '' : wsp.toFixed(1)} weeks.${neg.length ? ` ${neg.map(r => `${SKU_NAME[r.sku]} ${paren(r.position)}`).join(' and ')} ${neg.length === 1 ? 'is' : 'are'} negative on paper while production catches up ahead of the pickups.` : ''}${comp.length ? ` ${comp.map(c => `${SKU_NAME[c.sku]} is at ${n(c.position)}`).join(' and ')} going into the store increase.` : ''}`))
   B.push(img('c3'))
 
   // ---- forecast ----
@@ -107,10 +122,10 @@ export function buildEmailHtml(R: Results, S: Settings, I: WeeklyInputs): string
     const mo = Object.entries(R.forecast.manual)
     fcLine += ` In addition to the regular weekly order, we understand ${mo.length === 1 ? 'a one-time manual order is' : 'one-time manual orders are'} expected on ${mo.map(([d, o]) => `${md(d)} (${SKUS.filter(k => Number(o[k])).map(k => `${SKU_NAME[k]} ${n(Number(o[k]))}`).join(', ')} units)`).join(' and ')}.`
   }
-  fcLine += ` The supply plan now averages ${n(R.reqTotals.spAvg)} units a week over the next eight order weeks.`
+  fcLine += ` The supply plan now averages ${n(R.reqTotals.spAvg)} units a week over the next ${nwk} order weeks.`
   B.push(p(fcLine))
   const manualBySku = (k: Sku) => Object.values(R.forecast.manual).reduce((a, o) => a + (Number(o[k]) || 0), 0)
-  B.push(table(['Item', 'Stores', `${md(R.orderDate)} order (units)`, 'Forecast for that week', 'Order as % of forecast', 'Supply plan, avg / week (next 8)', ...(R.forecast.manualTotal ? ['Manual order expected'] : [])], [
+  B.push(table(['Item', 'Stores', `${md(R.orderDate)} order (units)`, 'Forecast for that week', 'Order as % of forecast', `Supply plan, avg / week (next ${R.forecast.window.length})`, ...(R.forecast.manualTotal ? ['Manual order expected'] : [])], [
     ...SKUS.map(k => { const r = R.requirement.find(x => x.sku === k)!; const f = t.forecast?.[k] || 0; return [SKU_NAME[k], n(r.storesAfter), n(t.sku[k]), f ? n(f) : '', f ? pct(t.sku[k] / f) : '', n(r.spAvg), ...(R.forecast.manualTotal ? [manualBySku(k) ? n(manualBySku(k)) : ''] : [])] }),
     ['All 7 items', '', n(t.units), t.forecastTotal ? n(t.forecastTotal) : '', t.forecastTotal ? pct(t.units / t.forecastTotal) : '', n(R.reqTotals.spAvg), ...(R.forecast.manualTotal ? [n(R.forecast.manualTotal)] : [])],
   ], ['left', 'right', 'right', 'right', 'right', 'right', 'right'], true))

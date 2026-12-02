@@ -12,6 +12,8 @@ const NOTE_FIELDS: { key: string; label: string; hint: string; rows?: number }[]
   { key: 'production', label: 'Production note', hint: 'Anything to add under the production table (what the runs are weighted to, etc.).' },
   { key: 'forecast', label: 'Forecast note / questions', hint: 'Context on the forecast or the store increase, and any confirmations to ask for.', rows: 4 },
   { key: 'packaging', label: 'Packaging note', hint: 'Container arrivals, top-up orders placed, anything on SRPs or Unit Packaging.' },
+  { key: 'otherTitle', label: 'Extra section heading', hint: 'Optional. Heading for an extra section placed right after the certifications (e.g. new items, quality requests).' },
+  { key: 'other', label: 'Extra section', hint: 'Paragraphs for that section. Lines starting with "- " become bullets.', rows: 6 },
   { key: 'asks', label: 'Asks for Walmart', hint: 'One per line. Rendered as a short bullet list near the end.', rows: 3 },
   { key: 'meeting', label: 'Meeting request', hint: 'Leave blank to skip the section.' },
   { key: 'closing', label: 'Closing line', hint: 'Leave blank for the standard closing.' },

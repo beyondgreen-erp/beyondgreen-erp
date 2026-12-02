@@ -1,5 +1,5 @@
 // Client portal self-service API.
-//   Client (portal session cookie): account, orders, catalog, projects, quotes, slots, bookings, documents,
+//   Client (portal session cookie): account, orders, catalog, product-catalog, projects, quotes, slots, bookings, documents,
 //     signup, reset, onboarding-save, upload-url, order-request, order-cancel, project-create,
 //     quote-accept, quote-changes, book, booking-cancel
 //   Staff (ERP login): staff-approve, staff-link, order-convert, order-decline, booking-confirm
@@ -7,14 +7,15 @@ import { NextRequest, NextResponse } from 'next/server'
 import { clientStage } from '@/lib/portalStages'
 import {
   admin, accountFromRequest, staffEmail, token, emailClient, notifyTeam, companyOf, esc, button, sendEmail,
-  NOTIFY, NOTIFY_ORDERS, NOTIFY_PROJECTS, NOTIFY_SIGNUPS, PORTAL_URL, safeFileName, signedUpload,
-  signedDownload, objectExists, BUCKET, likeExact, type PortalAccount,
-} from '@/lib/portalServer'
+  NOTIFY, NOTIFY_ORDERS, NOTIFY_PROJECTS, NOTIFY_SIGNUPS, PORTAL_URL, CLIENT_REPLY_TO, safeFileName, signedUpload,
+  signedDownload, objectExists, BUCKET, likeExact, type PortalAccount, featureGrid, eyebrow } from '@/lib/portalServer'
 import { familyOfProduct, FAMILY_MATERIAL, customerLines, piecesOf, packUrl, listFamilies } from '@/lib/compliancePacks'
 import {
   BOOKING_HOST, SLOT_MINUTES, BOOKING_TZ, candidateSlots, outlookBusy, freeSlots, createZoomMeeting,
   createOutlookEvent, cancelOutlookEvent, fmtSlot,
 } from '@/lib/portalBooking'
+import { manualLineStage } from '@/lib/lineStatus'
+import { CATEGORIES, CATALOG_SOURCE, imageUrl } from '@/lib/portalCatalog'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
@@ -28,6 +29,65 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const isUuid = (v: any) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(v || ''))
 const CLOSED_SO = new Set(['Shipped', 'Closed', 'Cancelled', 'Completed', 'Delivered'])
 const fmtDay = (d: string | null) => d ? new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : ''
+
+// Status of one order line as the client sees it. Shipping beats production, production beats the
+// order-level status; when the line has nothing of its own it follows the order.
+type Buy = { rank: number; eta: string | null }
+// Purchasing board status -> how far along the purchase is (0 sourcing .. 4 received).
+function buyRank(status: string | null): number {
+  const s = String(status || '').toLowerCase()
+  if (s.includes('partial')) return 3
+  if (s.includes('received')) return 4
+  if (s.includes('transit') || s.includes('shipped') || s.includes('merged')) return 2
+  if (s.includes('placed') || s.includes('making') || s.includes('ordered')) return 1
+  return 0
+}
+// Several requests for one line: the slowest one sets the stage, the latest open date is the ETA.
+function rollBuy(rs: any[]): Buy | null {
+  if (!rs.length) return null
+  const rank = Math.min(...rs.map(r => buyRank(r.status)))
+  const etas = rs.filter(r => buyRank(r.status) < 4 && r.estimated_dock_date).map(r => String(r.estimated_dock_date).slice(0, 10)).sort()
+  // Nothing to promise while any piece is still unordered.
+  return { rank, eta: rank > 0 && etas.length ? etas[etas.length - 1] : null }
+}
+function etaDay(d: string): string {
+  const t = new Date(d + 'T12:00:00Z')
+  return isNaN(t.getTime()) ? d : t.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
+}
+
+function lineStage(l: any, order: { label: string; tone: any }): { label: string; tone: any; detail?: string } {
+  const ordered = num(l.quantity), shipped = num(l.shipped)
+  const closed = ['Cancelled', 'Completed', 'Delivered'].includes(order.label)
+  if (order.label === 'Cancelled') return order
+  if (ordered > 0 && shipped >= ordered) return { label: order.label === 'Delivered' ? 'Delivered' : 'Shipped', tone: 'green' }
+  if (shipped > 0) return { label: 'Partially Shipped', tone: 'blue', detail: `${shipped.toLocaleString('en-US')} of ${ordered.toLocaleString('en-US')} shipped` }
+  if (closed || ['Shipped', 'Ready to Ship', 'Ready for Pickup', 'On Hold'].includes(order.label)) return order
+  if (l.stock_item) return { label: 'Ready to Ship', tone: 'blue', detail: 'From stock' }
+  // A status the team set on the line wins over everything worked out automatically.
+  const manual = manualLineStage(l.production_status)
+  if (manual) return manual
+  const wo = String(l.wo_status || '').toLowerCase()
+  const woStarted = /qc|quality|complete|progress|production|running/.test(wo)
+  // Bought-in item (print plate, packaging, resale goods): show where the purchase is.
+  if (l.buy) {
+    const b = l.buy as Buy
+    if (b.rank >= 4) return { label: 'Received', tone: 'blue', detail: 'In our warehouse, preparing to ship' }
+    if (b.rank === 3) return { label: 'Partially Received', tone: 'blue', detail: b.eta ? `Balance expected ${etaDay(b.eta)}` : undefined }
+    if (b.rank === 2) return { label: 'In Transit to Us', tone: 'blue', detail: b.eta ? `Expected ${etaDay(b.eta)}` : undefined }
+    if (b.rank === 1) return { label: 'On Order', tone: 'blue', detail: b.eta ? `Expected ${etaDay(b.eta)}` : 'Ordered, date to be confirmed' }
+    return { label: 'Sourcing', tone: 'amber', detail: 'Being ordered' }
+  }
+  // Made in-house but its materials are still on order: say so before production starts.
+  if (l.mats && (l.mats as Buy).rank < 4 && !woStarted) {
+    const m = l.mats as Buy
+    return { label: 'Waiting on Materials', tone: 'amber', detail: m.eta ? `Materials expected ${etaDay(m.eta)}` : m.rank === 0 ? 'Materials being ordered' : 'Materials on order' }
+  }
+  if (wo.includes('qc') || wo.includes('quality')) return { label: 'Quality Check', tone: 'violet' }
+  if (wo.includes('complete')) return { label: 'Produced', tone: 'blue', detail: 'Preparing to ship' }
+  if (wo.includes('progress') || wo.includes('production') || wo.includes('running')) return { label: 'In Production', tone: 'blue' }
+  if (wo.includes('queue') || wo.includes('schedul')) return { label: 'Scheduled for Production', tone: 'blue' }
+  return order
+}
 
 async function nextQuoteNumber(): Promise<string> {
   const year = new Date().getFullYear()
@@ -53,6 +113,46 @@ async function customerOrders(customerId: string) {
   return ((data || []) as any[]).filter(o => String(o.status || '').toLowerCase() !== 'draft')
 }
 
+
+// Products this customer can order in the portal: everything on their sales orders and on quotes
+// we sent them. Keyed by SKU (or description), newest price wins.
+async function customerItems(customerId: string): Promise<any[]> {
+  const items: Record<string, any> = {}
+  const orders = await customerOrders(customerId)
+  const ids = orders.map(o => o.id)
+  const dateBy: Record<string, string> = {}
+  orders.forEach(o => { dateBy[o.id] = o.order_date || o.created_at })
+  if (ids.length) {
+    const { data: lns } = await admin.from('sales_order_lines').select('sales_order_id, sku, description, unit_of_measure, unit_price, product_id, quantity, qty').in('sales_order_id', ids)
+    for (const l of (lns || []) as any[]) {
+      const key = (l.sku || l.description || '').trim().toUpperCase()
+      if (!key || /^(FREIGHT|SHIPPING|SALES TAX|TAX|DEPOSIT)/.test(key)) continue
+      const when = dateBy[l.sales_order_id] || ''
+      const cur = items[key]
+      if (!cur || when > cur.last_ordered) items[key] = { key, sku: l.sku, description: l.description, unit: l.unit_of_measure, last_price: l.unit_price != null ? Number(l.unit_price) : null, product_id: l.product_id, last_qty: num(l.quantity ?? l.qty), last_ordered: when, times: (cur?.times || 0) + 1, source: 'order' }
+      else cur.times = (cur.times || 0) + 1
+    }
+  }
+  const { data: qs } = await admin.from('quotations').select('id, quote_date, created_at').eq('customer_id', customerId).neq('type', 'rfq').in('status', ['Sent', 'Accepted', 'Converted', 'Quoted']).not('is_active', 'is', false).order('created_at', { ascending: false }).limit(60)
+  const qids = ((qs || []) as any[]).map(q => q.id)
+  if (qids.length) {
+    const qdate: Record<string, string> = {}; ((qs || []) as any[]).forEach(q => { qdate[q.id] = q.quote_date || q.created_at })
+    const { data: ql } = await admin.from('quotation_lines').select('quotation_id, sku, description, product_name, unit_of_measure, unit_price, product_id').in('quotation_id', qids)
+    for (const l of (ql || []) as any[]) {
+      const key = (l.sku || l.description || l.product_name || '').trim().toUpperCase()
+      if (!key || items[key]) continue
+      items[key] = { key, sku: l.sku, description: l.description || l.product_name, unit: l.unit_of_measure, last_price: l.unit_price != null ? Number(l.unit_price) : null, product_id: l.product_id, last_qty: 0, last_ordered: '', quoted_on: qdate[l.quotation_id] || '', times: 0, source: 'quote' }
+    }
+  }
+  const pids = Object.values(items).map((i: any) => i.product_id).filter(Boolean)
+  if (pids.length) {
+    const { data: ps } = await admin.from('products').select('id, product_name, case_qty, product_image_url, is_discontinued').in('id', pids)
+    const byId: Record<string, any> = {}; (ps || []).forEach((p: any) => { byId[p.id] = p })
+    Object.values(items).forEach((i: any) => { const p = byId[i.product_id]; if (p) { i.name = p.product_name; i.case_qty = p.case_qty; i.image = p.product_image_url; i.discontinued = !!p.is_discontinued } })
+  }
+  return Object.values(items).filter((i: any) => !i.discontinued).sort((a: any, b: any) => (b.last_ordered || b.quoted_on || '').localeCompare(a.last_ordered || a.quoted_on || ''))
+}
+
 // ═══════════════════════════════ GET ═══════════════════════════════
 export async function GET(req: NextRequest, { params }: { params: { action: string } }) {
   const action = params.action
@@ -60,6 +160,25 @@ export async function GET(req: NextRequest, { params }: { params: { action: stri
   if (!acct) return bad('unauthorized', 401)
   const company = await companyOf(acct)
   const approved = !!acct.approved_at && !!acct.customer_id
+
+  // Staff preview banner: who is previewing, and every portal account to switch to.
+  if (action === 'preview') {
+    if (!acct.preview_by) return J({ preview: false })
+    const { data: list } = await admin.from('portal_clients').select('id, name, company_name, email, is_active, approved_at, customer_id, last_login_at').order('company_name')
+    return J({
+      preview: true, staff: acct.preview_by, current: acct.id,
+      accounts: ((list || []) as any[]).map(c => ({ id: c.id, company: c.company_name, name: c.name, email: c.email, last_login_at: c.last_login_at,
+        status: c.is_active && c.approved_at && c.customer_id ? 'Active' : c.is_active ? 'Not linked' : 'Inactive' })),
+    })
+  }
+
+  // Product catalog from the beyondGREEN Biotech Catalog 2026, minus anything staff hid.
+  if (action === 'product-catalog') {
+    const { data } = await admin.from('portal_catalog_items').select('id, sku, category, subcategory, name, specs, pack, image').eq('is_visible', true).order('sort')
+    const items = ((data || []) as any[]).map(p => ({ ...p, image_url: imageUrl(p.image) }))
+    const categories = CATEGORIES.filter(c => items.some(i => i.category === c.key))
+    return J({ items, categories, can_quote: !!acct.customer_id })
+  }
 
   if (action === 'account') {
     let customer: any = null
@@ -83,65 +202,73 @@ export async function GET(req: NextRequest, { params }: { params: { action: stri
     if (!acct.customer_id) return J({ approved, orders: [], past_shipments: [], invoices: [], requests })
     const orders = await customerOrders(acct.customer_id)
     const ids = orders.map(o => o.id)
-    const linesBy: Record<string, any[]> = {}, shipsBy: Record<string, any[]> = {}
+    const linesBy: Record<string, any[]> = {}, shipsBy: Record<string, any[]> = {}, woBy: Record<string, string> = {}
     let invoices: any[] = []
     if (ids.length) {
-      const [{ data: lns }, { data: shs }, { data: inv }] = await Promise.all([
-        admin.from('sales_order_lines').select('sales_order_id, line_number, sku, description, quantity, qty, quantity_shipped, unit_of_measure, unit_price, product_id').in('sales_order_id', ids).order('line_number', { ascending: true }),
+      const [{ data: lns }, { data: shs }, { data: inv }, { data: wos }, { data: prs }] = await Promise.all([
+        admin.from('sales_order_lines').select('sales_order_id, line_number, sku, description, quantity, qty, quantity_shipped, unit_of_measure, unit_price, product_id, production_status, stock_item').in('sales_order_id', ids).order('line_number', { ascending: true }),
         admin.from('shipments').select('sales_order_id, ship_date, carrier, tracking_number, delivery_status, status, bol_number').in('sales_order_id', ids).order('ship_date', { ascending: false }),
         admin.from('invoices').select('sales_order_id, invoice_number_display, invoice_number, invoice_date, due_date, total_amount, balance_due, status, po_number').eq('customer_id', acct.customer_id).not('is_active', 'is', false).order('invoice_date', { ascending: false }).limit(200),
+        admin.from('work_orders').select('sales_order_id, product_id, status').in('sales_order_id', ids).neq('status', 'Cancelled'),
+        admin.from('purchasing_requests').select('source_sales_order_id, order_ref, supplier_pn, name, custom_name, status, estimated_dock_date').or(`source_sales_order_id.in.(${ids.join(',')}),order_ref.in.(${orders.map(o => o.order_number).filter((n: any) => n && /^[A-Za-z0-9-]+$/.test(String(n))).map((n: any) => `"${n}"`).join(',') || '"-"'})`).not('is_active', 'is', false).not('status', 'in', '("PO Canceled","Cancelled")'),
       ])
-      for (const l of (lns || []) as any[]) (linesBy[l.sales_order_id] ||= []).push({ sku: l.sku, description: l.description, quantity: num(l.quantity ?? l.qty), shipped: num(l.quantity_shipped), unit: l.unit_of_measure, unit_price: l.unit_price != null ? Number(l.unit_price) : null, product_id: l.product_id })
+      const idByNumber: Record<string, string> = {}
+      for (const o of orders) if (o.order_number) idByNumber[String(o.order_number)] = o.id
+      // Purchases raised for each order, keyed by the SKU they buy (supplier_pn, else the "SKU — name" prefix).
+      const prBy: Record<string, any[]> = {}
+      for (const r of (prs || []) as any[]) {
+        // Linked by the autopilot (source order) or typed by purchasing (Order # field).
+        const oid = r.source_sales_order_id || idByNumber[String(r.order_ref || '').trim()]
+        const k = String(r.supplier_pn || String(r.name || '').split(' — ')[0] || '').trim().toUpperCase()
+        if (oid && k) (prBy[`${oid}|${k}`] ||= []).push(r)
+      }
+      // Bill of materials for the line SKUs, so a made item can see whether its materials are in.
+      const skus = Array.from(new Set(((lns || []) as any[]).map(l => String(l.sku || '').trim().toUpperCase()).filter(Boolean)))
+      const bomBy: Record<string, string[]> = {}
+      if (skus.length && Object.keys(prBy).length) {
+        const { data: bom } = await admin.from('product_bom').select('finished_good_sku, component_sku').in('finished_good_sku', skus)
+        for (const b of (bom || []) as any[]) (bomBy[String(b.finished_good_sku).trim().toUpperCase()] ||= []).push(String(b.component_sku || '').trim().toUpperCase())
+      }
+      const purchaseFor = (l: any) => {
+        const sku = String(l.sku || '').trim().toUpperCase()
+        const comps = bomBy[sku] || []
+        const own = prBy[`${l.sales_order_id}|${sku}`] || []
+        const mats = comps.flatMap(c => prBy[`${l.sales_order_id}|${c}`] || [])
+        return { buy: comps.length ? null : rollBuy(own), mats: rollBuy(mats) }
+      }
+      for (const w of (wos || []) as any[]) if (w.product_id) woBy[`${w.sales_order_id}|${w.product_id}`] = w.status
+      for (const l of (lns || []) as any[]) (linesBy[l.sales_order_id] ||= []).push({ sku: l.sku, description: l.description, quantity: num(l.quantity ?? l.qty), shipped: num(l.quantity_shipped), unit: l.unit_of_measure, unit_price: l.unit_price != null ? Number(l.unit_price) : null, product_id: l.product_id, production_status: l.production_status, stock_item: !!l.stock_item, wo_status: l.product_id ? woBy[`${l.sales_order_id}|${l.product_id}`] || null : null, ...purchaseFor(l) })
       for (const s of (shs || []) as any[]) (shipsBy[s.sales_order_id] ||= []).push({ date: s.ship_date, carrier: s.carrier, tracking: s.tracking_number, status: s.status || s.delivery_status, bol: s.bol_number })
       invoices = ((inv || []) as any[]).map(i => ({ number: i.invoice_number_display || (i.invoice_number ? String(i.invoice_number) : ''), date: i.invoice_date, due: i.due_date, total: num(i.total_amount), balance: num(i.balance_due), status: i.status, po: i.po_number, sales_order_id: i.sales_order_id }))
     }
     const mapped = orders.map(o => {
       const st = clientStage('so', o.status)
-      return { id: o.id, number: o.order_number, po: o.po_number, name: o.client_portal_name || null, date: o.order_date || o.created_at, ship_by: o.required_ship_date, shipped_on: o.ship_date, stage: st, open: !CLOSED_SO.has(o.status || ''), total: num(o.total), carrier: o.carrier, tracking: o.tracking_number, lines: linesBy[o.id] || [], shipments: shipsBy[o.id] || [] }
+      const lines = (linesBy[o.id] || []).map(l => ({ sku: l.sku, description: l.description, quantity: l.quantity, shipped: l.shipped, unit: l.unit, unit_price: l.unit_price, product_id: l.product_id, stage: lineStage(l, st) }))
+      // Order-level summary built from the items, so a split order reads e.g. "1 of 3 items shipped".
+      const shippedN = lines.filter(l => l.stage.label === 'Shipped').length
+      const summary = lines.length > 1 && shippedN > 0 && shippedN < lines.length ? `${shippedN} of ${lines.length} items shipped` : null
+      return { id: o.id, number: o.order_number, po: o.po_number, name: o.client_portal_name || null, date: o.order_date || o.created_at, ship_by: o.required_ship_date, shipped_on: o.ship_date, stage: st, summary, open: !CLOSED_SO.has(o.status || ''), total: num(o.total), carrier: o.carrier, tracking: o.tracking_number, lines, shipments: shipsBy[o.id] || [] }
     })
     // Older history imported from QuickBooks lives in shipments with only a customer name.
     let past_shipments: any[] = []
     const { data: cust } = await admin.from('customers').select('company_name, merged_from_names').eq('id', acct.customer_id).maybeSingle()
     const names = [(cust as any)?.company_name, ...(((cust as any)?.merged_from_names || []) as string[])].filter(Boolean)
     if (names.length) {
-      const { data: ps } = await admin.from('shipments').select('ship_date, order_date, po_number, carrier, tracking_number, delivery_status, total_value').is('sales_order_id', null).in('customer_name', names).order('ship_date', { ascending: false, nullsFirst: false }).limit(150)
+      // QuickBooks spelled names many ways ("City of X", "City of X, WA", "City of X, Washington"),
+      // so match each known name and anything that starts with it followed by a comma.
+      const safe = names.map(n => String(n).replace(/[(),"*%\\]/g, ' ').replace(/\s+/g, ' ').trim()).filter(n => n.length >= 5)
+      const or = safe.flatMap(n => [`customer_name.ilike."${n}"`, `customer_name.ilike."${n},*"`]).join(',')
+      const { data: ps } = or ? await admin.from('shipments').select('ship_date, order_date, po_number, carrier, tracking_number, delivery_status, total_value').is('sales_order_id', null).or(or).order('ship_date', { ascending: false, nullsFirst: false }).limit(150) : { data: [] as any[] }
       past_shipments = ((ps || []) as any[]).map(s => ({ date: s.ship_date || s.order_date, po: s.po_number, carrier: s.carrier, tracking: s.tracking_number, status: s.delivery_status, total: num(s.total_value) }))
     }
     return J({ approved, orders: mapped, past_shipments, invoices, requests })
   }
 
   if (action === 'catalog') {
-    const q = str(req.nextUrl.searchParams.get('q'), 60)
-    const items: Record<string, any> = {}
-    if (acct.customer_id) {
-      const orders = await customerOrders(acct.customer_id)
-      const ids = orders.map(o => o.id)
-      const dateBy: Record<string, string> = {}
-      orders.forEach(o => { dateBy[o.id] = o.order_date || o.created_at })
-      if (ids.length) {
-        const { data: lns } = await admin.from('sales_order_lines').select('sales_order_id, sku, description, unit_of_measure, unit_price, product_id, quantity, qty').in('sales_order_id', ids)
-        for (const l of (lns || []) as any[]) {
-          const key = (l.sku || l.description || '').trim().toUpperCase()
-          if (!key) continue
-          const when = dateBy[l.sales_order_id] || ''
-          const cur = items[key]
-          if (!cur || when > cur.last_ordered) items[key] = { sku: l.sku, description: l.description, unit: l.unit_of_measure, last_price: l.unit_price != null ? Number(l.unit_price) : null, product_id: l.product_id, last_qty: num(l.quantity ?? l.qty), last_ordered: when, times: (cur?.times || 0) + 1 }
-          else cur.times = (cur.times || 0) + 1
-        }
-      }
-    }
-    const pids = Object.values(items).map((i: any) => i.product_id).filter(Boolean)
-    if (pids.length) {
-      const { data: ps } = await admin.from('products').select('id, product_name, case_qty, pieces_per_pack, packs_per_case, product_image_url, is_discontinued').in('id', pids)
-      const byId: Record<string, any> = {}; (ps || []).forEach((p: any) => { byId[p.id] = p })
-      Object.values(items).forEach((i: any) => { const p = byId[i.product_id]; if (p) { i.name = p.product_name; i.case_qty = p.case_qty; i.image = p.product_image_url; i.discontinued = !!p.is_discontinued } })
-    }
-    let search: any[] = []
-    if (q.length >= 2) {
-      const { data } = await admin.from('products').select('id, sku, product_name, unit_of_measure, case_qty, product_image_url, product_category').eq('is_active', true).not('is_discontinued', 'is', true).or(`product_name.ilike.%${q.replace(/[,()%]/g, ' ')}%,sku.ilike.%${q.replace(/[,()%]/g, ' ')}%`).limit(25)
-      search = ((data || []) as any[]).map(p => ({ product_id: p.id, sku: p.sku, name: p.product_name, description: p.product_name, unit: p.unit_of_measure, case_qty: p.case_qty, image: p.product_image_url, category: p.product_category }))
-    }
-    const list = Object.values(items).sort((a: any, b: any) => (b.last_ordered || '').localeCompare(a.last_ordered || ''))
+    // Clients order only their own products: SKUs they have bought or been quoted, at their prices.
+    const q = str(req.nextUrl.searchParams.get('q'), 60).toLowerCase()
+    const list = acct.customer_id ? await customerItems(acct.customer_id) : []
+    const search = q.length >= 2 ? list.filter((i: any) => `${i.sku || ''} ${i.name || ''} ${i.description || ''}`.toLowerCase().includes(q)).slice(0, 25) : []
     return J({ approved, items: list, search })
   }
 
@@ -222,17 +349,31 @@ export async function GET(req: NextRequest, { params }: { params: { action: stri
   }
 
   if (action === 'documents') {
-    const { data } = await admin.from('portal_shared_documents').select('id, name, category, description, storage_path, url, sort').eq('is_active', true).order('sort', { ascending: true })
-    const docs = []
-    for (const d of (data || []) as any[]) docs.push({ id: d.id, name: d.name, category: d.category, description: d.description, url: d.url || (d.storage_path ? await signedDownload(d.storage_path, 900) : null) })
-    // Compliance packs for every product family this customer has ordered
-    const packs: any[] = []
+    // Only files for this customer: what beyondGREEN shared with them and what they uploaded.
+    // No standard (all-client) documents.
+    const shared: any[] = []; const mine: any[] = []
     if (acct.customer_id) {
-      const fams = new Set<string>()
-      for (const l of await customerLines(acct.customer_id)) { const f = familyOfProduct(l.products || { sku: l.sku, product_name: l.description }); if (f) fams.add(f) }
-      if (fams.size) for (const f of await listFamilies(true)) if (fams.has(f.key)) packs.push({ key: f.key, name: f.name, covers: f.covers, note: f.note, documents: f.documents, on_request: f.on_request, url: `/api/portal/self/pack?family=${encodeURIComponent(f.key)}` })
+      const { data } = await admin.from('portal_shared_documents').select('id, name, category, description, storage_path, url, uploaded_by_client, created_at').eq('customer_id', acct.customer_id).eq('is_active', true).order('created_at', { ascending: false })
+      for (const d of (data || []) as any[]) {
+        const row = { id: d.id, name: d.name, category: d.category, description: d.description, date: d.created_at, url: d.url || (d.storage_path ? await signedDownload(d.storage_path, 900) : null) }
+        if (d.uploaded_by_client) mine.push(row); else shared.push(row)
+      }
     }
-    return J({ documents: docs, packs })
+    // Files this client attached elsewhere in the portal (onboarding, projects, order POs).
+    // Scoped to this customer's own records AND uploaded by this login, so nothing from other accounts can appear.
+    const fa: any[] = []
+    if (acct.customer_id) {
+      const { data: qs } = await admin.from('quotations').select('id').eq('customer_id', acct.customer_id)
+      const qIds = ((qs || []) as any[]).map(q => q.id)
+      const { data: a1 } = await admin.from('file_attachments').select('id, file_name, storage_path, record_type, created_at').eq('record_type', 'customers').eq('record_id', acct.customer_id).ilike('uploaded_by', likeExact(acct.email)).limit(100)
+      fa.push(...((a1 || []) as any[]))
+      if (qIds.length) { const { data: a2 } = await admin.from('file_attachments').select('id, file_name, storage_path, record_type, created_at').eq('record_type', 'quotation_art').in('record_id', qIds).ilike('uploaded_by', likeExact(acct.email)).limit(100); fa.push(...((a2 || []) as any[])) }
+      fa.sort((x, y) => String(y.created_at).localeCompare(String(x.created_at)))
+    }
+    for (const f of fa) mine.push({ id: f.id, name: f.file_name, category: f.record_type === 'customers' ? 'Onboarding' : 'Project file', date: f.created_at, url: f.storage_path ? await signedDownload(f.storage_path, 900) : null })
+    const { data: po } = await admin.from('portal_order_requests').select('id, request_number, po_file_name, po_storage_path, created_at').eq('portal_client_id', acct.id).not('po_storage_path', 'is', null).order('created_at', { ascending: false }).limit(100)
+    for (const r of (po || []) as any[]) mine.push({ id: r.id, name: r.po_file_name || 'Purchase order', category: `PO for ${r.request_number}`, date: r.created_at, url: await signedDownload(r.po_storage_path, 900) })
+    return J({ shared, mine })
   }
 
   if (action === 'pack') {
@@ -362,7 +503,7 @@ async function websiteForm(req: NextRequest, body: any): Promise<NextResponse> {
   const to = topic === 'Order support' ? NOTIFY_ORDERS : NOTIFY_SIGNUPS
   const rows = Object.entries(extra).map(([k, v]) => `<br><strong>${esc(k)}:</strong> ${esc(v)}`).join('')
   await notifyTeam({ to, from: email, subject: `Website: ${topic} · ${company || name}`, message: `Website inquiry (${topic}) from ${name}${company ? ' at ' + company : ''}: ${message.slice(0, 200)}`, html: `<p style="margin:0 0 6px;font-size:16px;font-weight:700">New website inquiry: ${esc(topic)}</p><p style="margin:0 0 8px;font-size:14px;line-height:1.6"><strong>${esc(name)}</strong>${company ? ' · ' + esc(company) : ''}<br>${esc(email)}${rows}</p>${message ? `<div style="background:#f5f6fa;border-left:3px solid #037f4c;padding:12px 16px;font-size:14px;white-space:pre-wrap;line-height:1.5">${esc(message)}</div>` : ''}<p style="font-size:12px;color:#6b7280">Sent from ${esc(str(body.page, 200) || 'the website')}.${customerId ? ' Linked to Customer/Leads.' : ''}</p>`, contextPath: customerId ? `/sales/customers?item=${customerId}` : '/bizdev/client-portals', replyTo: email })
-  await sendEmail({ to: [email], subject: 'We received your message', html: `<p style="margin:0 0 10px;font-size:17px;font-weight:700">Thank you, ${esc(name.split(' ')[0])}</p><p style="margin:0 0 8px;font-size:14px;line-height:1.6">We received your message about <strong>${esc(topic)}</strong>. Someone from our team in Santa Ana will reply within one business day.</p><p style="margin:0;font-size:14px;line-height:1.6">If you buy from us regularly, the client portal lets you track orders, upload POs and book a call any time.</p>${button(`${PORTAL_URL}/portal/signup`, 'Open a portal account')}` })
+  await sendEmail({ to: [email], subject: 'We received your message', html: `<p style="margin:0 0 10px;font-size:17px;font-weight:700">Thank you, ${esc(name.split(' ')[0])}</p><p style="margin:0 0 8px;font-size:14px;line-height:1.6">We received your message about <strong>${esc(topic)}</strong>. Someone from our team in Santa Ana will reply within one business day.</p><p style="margin:0;font-size:14px;line-height:1.6">If you are a current client, you can request access to our client portal to track orders, reorder and book a call any time.</p>${button(`${PORTAL_URL}/portal/signup`, 'Request portal access')}` })
   void TOPIC_ROUTE
   return out({ ok: true })
 }
@@ -373,42 +514,30 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
 
   if (action === 'contact') return websiteForm(req, body)
 
-  // ── Public: create an account (verified by the emailed link) ──
-  if (action === 'signup') {
+  // ── Public: request access (current clients only). Creates a request, never an account. ──
+  if (action === 'request-access' || action === 'signup') {
     if (str(body.website_url)) return J({ ok: true })                         // honeypot
     if (num(body.t) && Date.now() - num(body.t) < 2500) return J({ ok: true })  // filled in by a bot
     const email = str(body.email, 200).toLowerCase()
     const company = str(body.company, 200)
     const name = str(body.name, 120)
+    const accountRef = str(body.account_ref, 160)
     if (!company) return bad('Please enter your company name.')
     if (!name) return bad('Please enter your name.')
     if (!EMAIL_RE.test(email)) return bad('Please enter a valid work email.')
     const ip = (req.headers.get('x-forwarded-for') || '').split(',')[0].trim()
     if (ip) {
-      const { count } = await admin.from('portal_clients').select('id', { count: 'exact', head: true }).eq('signup_ip', ip).gte('created_at', new Date(Date.now() - 3600000).toISOString())
-      if ((count || 0) >= 5) return bad('Too many sign-ups from this network. Please try again later or email info@byndgrn.com.', 429)
+      const { count } = await admin.from('portal_access_requests').select('id', { count: 'exact', head: true }).eq('signup_ip', ip).gte('created_at', new Date(Date.now() - 3600000).toISOString())
+      if ((count || 0) >= 5) return bad('Too many requests from this network. Please try again later or email info@byndgrn.com.', 429)
     }
-    const { data: existing } = await admin.from('portal_clients').select('id, email_verified_at, password_hash, is_active').ilike('email', likeExact(email)).maybeSingle()
-    let clientId = (existing as any)?.id as string | undefined
-    if (existing && ((existing as any).password_hash || !(existing as any).is_active)) {
-      // Already has an account: don't reveal anything, just point them to sign in / reset.
-      return J({ ok: true })
+    // One open request per email is enough; answer the same way either way.
+    const { data: open } = await admin.from('portal_access_requests').select('id').ilike('email', likeExact(email)).eq('status', 'Pending').limit(1)
+    if (!open || !open.length) {
+      const { error } = await admin.from('portal_access_requests').insert({ company, name, email, phone: str(body.phone, 40) || null, title: str(body.title, 80) || null, account_ref: accountRef || null, message: str(body.message, 1000) || null, signup_ip: ip || null })
+      if (error) return bad('Could not send the request. Please try again.', 500)
+      await notifyTeam({ to: NOTIFY_SIGNUPS, from: email, subject: `Portal access request: ${company}`, message: `${company} (${name}, ${email}) asked for client portal access. Match them to a customer and send an invite, or decline.`, html: `<p style="margin:0 0 6px;font-size:16px;font-weight:700">Portal access request</p><p style="margin:0;font-size:14px;line-height:1.6"><strong>${esc(company)}</strong><br>${esc(name)}${body.title ? ' · ' + esc(body.title) : ''}<br>${esc(email)}${body.phone ? ' · ' + esc(body.phone) : ''}${accountRef ? '<br>Reference: ' + esc(accountRef) : ''}${body.message ? '<br><br>' + esc(str(body.message, 1000)) : ''}</p><p style="margin:10px 0 0;font-size:13px;color:#6b7280">Nothing is created until you approve it. Only current clients should be invited.</p>`, contextPath: '/bizdev/client-portals?tab=signups', replyTo: email })
+      await sendEmail({ to: [email], bcc: [], replyTo: CLIENT_REPLY_TO, subject: 'We received your portal access request', html: `<p style="margin:0 0 10px;font-size:17px;font-weight:700">Thank you, ${esc(name.split(' ')[0])}</p><p style="margin:0 0 8px;font-size:14px;line-height:1.6">We received your request for access to the beyondGREEN client portal for <strong>${esc(company)}</strong>. The portal is for current clients. Once we confirm your account, you will receive an invitation by email to set your password.</p><p style="margin:0;font-size:13px;color:#6b7280">If you did not make this request, you can ignore this email.</p>` })
     }
-    const onboarding = { business_type: str(body.business_type, 80), interest: Array.isArray(body.interest) ? body.interest.map((x: any) => str(x, 60)).slice(0, 8) : [], website: str(body.website, 200), legal_name: company, how_heard: str(body.how_heard, 120) }
-    if (!clientId) {
-      const { data: ins, error } = await admin.from('portal_clients').insert({ name, company_name: company, email, phone: str(body.phone, 40) || null, title: str(body.title, 80) || null, is_active: true, signup_source: 'self', signup_ip: ip || null, onboarding, created_by: 'self-signup' }).select('id').single()
-      if (error) return bad('Could not create the account. Please try again.', 500)
-      clientId = (ins as any).id
-    }
-    const t = token()
-    await admin.from('portal_password_tokens').insert({ token: t, portal_client_id: clientId, expires_at: new Date(Date.now() + 1000 * 60 * 60 * 48).toISOString() })
-    const link = `${PORTAL_URL}/portal/set-password?token=${t}&welcome=1`
-    await emailClient(email, 'Confirm your email to open your beyondGREEN portal',
-      `<p style="margin:0 0 10px;font-size:17px;font-weight:700">Welcome to beyondGREEN</p>`
-      + `<p style="margin:0 0 12px;font-size:14px;line-height:1.6">Hi ${esc(name)}, confirm your email and set a password to open your portal. From there you can start a project, book a call with our team, upload documents, and track quotes and orders.</p>`
-      + button(link, 'Confirm email and set password')
-      + `<p style="margin:0;font-size:12px;color:#6b7280">This link expires in 48 hours. If you didn't sign up, you can ignore this email.</p>`)
-    await notifyTeam({ to: NOTIFY_SIGNUPS, from: email, subject: `New portal sign-up: ${company}`, message: `New portal sign-up: ${company} (${name}, ${email}) — waiting for email confirmation.`, html: `<p style="margin:0 0 6px;font-size:16px;font-weight:700">New portal sign-up</p><p style="margin:0;font-size:14px;line-height:1.6"><strong>${esc(company)}</strong><br>${esc(name)}${body.title ? ' · ' + esc(body.title) : ''}<br>${esc(email)}${body.phone ? ' · ' + esc(body.phone) : ''}<br>Type: ${esc(onboarding.business_type || '—')} · Interested in: ${esc(onboarding.interest.join(', ') || '—')}</p>`, contextPath: '/bizdev/client-portals', replyTo: email })
     return J({ ok: true })
   }
 
@@ -435,11 +564,12 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
   // ── Everything else needs a client session ──
   const acct = await accountFromRequest(req)
   if (!acct) return bad('unauthorized', 401)
+  if (acct.preview_by) return bad('Staff preview is read-only. Nothing was saved or sent.', 403)
   const company = await companyOf(acct)
   const approved = !!acct.approved_at && !!acct.customer_id
 
   if (action === 'upload-url') {
-    const kind = ['onboarding', 'po', 'project'].includes(body.kind) ? body.kind : null
+    const kind = ['onboarding', 'po', 'project', 'document'].includes(body.kind) ? body.kind : null
     const name = safeFileName(body.name)
     if (!kind) return bad('Unknown upload type.')
     if (!name) return bad('That file type is not supported. Use PDF, images, AI/EPS/SVG, CAD, Office files or ZIP.')
@@ -448,6 +578,20 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
     const up = await signedUpload(path)
     if (!up) return bad('Upload is unavailable right now. Please try again.', 500)
     return J({ ok: true, url: up.url, path: up.path, name })
+  }
+
+  // Client uploads a document to their Documents page. Saved to their customer only; the account's team is emailed.
+  if (action === 'document-add') {
+    const path = str(body.path, 400); const name = str(body.name, 160) || 'Document'
+    if (!acct.customer_id) return bad('Your account is not linked yet.')
+    if (!path.startsWith(`portal/${acct.id}/document/`)) return bad('Upload not found.')
+    if (!(await objectExists(path))) return bad('Upload not found. Please try again.')
+    const { error } = await admin.from('portal_shared_documents').insert({ customer_id: acct.customer_id, name, category: str(body.category, 60) || 'Uploaded by you', description: str(body.description, 300) || null, storage_path: path, uploaded_by_client: true, created_by: acct.email, is_active: true, sort: 100 })
+    if (error) return bad('Could not save the document.', 500)
+    const { data: pc } = await admin.from('portal_clients').select('notify_emails').eq('id', acct.id).maybeSingle()
+    const to = (((pc as any)?.notify_emails || []) as string[]).filter(e => /@/.test(e))
+    await notifyTeam({ to: to.length ? to : [NOTIFY], from: acct.email, subject: `Document uploaded: ${company}`, message: `${company} uploaded ${name} in the client portal.`, html: `<p style="margin:0 0 6px;font-size:16px;font-weight:700">New document from ${esc(company)}</p><p style="margin:0;font-size:14px">${esc(acct.name || acct.email)} uploaded <strong>${esc(name)}</strong> to their portal Documents.</p>`, contextPath: '/bizdev/client-portals?tab=docs', replyTo: acct.email })
+    return J({ ok: true })
   }
 
   if (action === 'onboarding-save') {
@@ -514,6 +658,9 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
   if (action === 'order-request') {
     if (!approved) return bad('Your account is waiting for approval. You can still send us your PO by message, or finish onboarding so we can approve you faster.', 403)
     const lines = (Array.isArray(body.lines) ? body.lines : []).slice(0, 60).map((l: any) => ({ product_id: isUuid(l.product_id) ? l.product_id : null, sku: str(l.sku, 60) || null, description: str(l.description, 300) || null, quantity: num(l.quantity), unit: str(l.unit, 20) || null, last_price: l.last_price != null ? num(l.last_price) : null })).filter((l: any) => l.quantity > 0 && l.quantity <= 10_000_000 && (l.sku || l.description || l.product_id))
+    const allowed = new Set((await customerItems(acct.customer_id as string)).map((i: any) => i.key))
+    const outside = lines.filter((l: any) => !allowed.has(String(l.sku || l.description || '').trim().toUpperCase()))
+    if (outside.length) return bad('One or more items are not on your account. Please message us to add a new product.')
     const poPath = str(body.po_path, 400)
     if (!lines.length && !poPath) return bad('Add at least one item or attach your PO.')
     if (poPath && (!ownsPath(acct, poPath, 'po') || !(await objectExists(poPath)))) return bad('The PO upload did not finish. Please attach it again.')
@@ -538,6 +685,48 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
     await admin.from('portal_order_requests').update({ status: 'Cancelled', updated_at: new Date().toISOString() }).eq('id', (r as any).id)
     await notifyTeam({ to: NOTIFY_ORDERS, from: acct.email, subject: `Portal order cancelled: ${(r as any).request_number}`, message: `${company} cancelled portal order ${(r as any).request_number} before it was converted.`, html: `<p style="margin:0;font-size:14px">${esc(company)} cancelled order <strong>${esc((r as any).request_number)}</strong> before it was converted.</p>`, contextPath: '/bizdev/client-portals?tab=orders' })
     return J({ ok: true })
+  }
+
+  if (action === 'catalog-quote') {
+    if (!acct.customer_id) return bad('Your account is still being set up. Please message us and we will quote it.', 409)
+    const itemId = Number(body.id)
+    if (!Number.isFinite(itemId) || itemId <= 0) return bad('Pick a product.')
+    const { data: prod } = await admin.from('portal_catalog_items').select('id, sku, category, name, specs, pack, is_visible').eq('id', itemId).maybeSingle()
+    const p = prod as any
+    if (!p || !p.is_visible) return bad('That product is no longer available.', 404)
+    const title = `${p.name} (${p.sku})`
+    const qty = num(String(body.quantity ?? '').replace(/[^0-9.]/g, ''))
+    if (qty <= 0) return bad('Enter the quantity you need.')
+    const unit = str(body.unit, 20) || 'cases'
+    const custom = !!body.custom_print
+    const desc = [p.sku, p.name, p.specs, p.pack].filter(Boolean).join(' / ')
+    const notes = [
+      `Quote requested from the portal catalog by ${acct.name || ''} <${acct.email}>`,
+      `Product: ${p.sku} - ${p.name} (${p.category})`,
+      `Catalog specs: ${[p.specs, p.pack].filter(Boolean).join(' · ') || '-'}`,
+      `Quantity: ${qty.toLocaleString('en-US')} ${unit}`,
+      `Frequency: ${str(body.frequency, 60) || '-'}`,
+      `Custom printing or private label: ${custom ? 'Yes' : 'No'}${custom && str(body.print_notes, 600) ? ` - ${str(body.print_notes, 600)}` : ''}`,
+      `Target date: ${str(body.target_date, 40) || '-'}`,
+      `Ship to: ${str(body.ship_to, 300) || '-'}`,
+      str(body.notes, 2000) ? `Notes:\n${str(body.notes, 2000)}` : '',
+      `Source: ${CATALOG_SOURCE}`,
+    ].filter(Boolean).join('\n\n')
+    let quote: any = null
+    for (let attempt = 0; attempt < 4 && !quote; attempt++) {
+      const number = await nextQuoteNumber()
+      const qn = attempt ? number.replace(/(\d+)$/, m => String(Number(m) + attempt).padStart(4, '0')) : number
+      const { data, error } = await admin.from('quotations').insert({ quote_number: qn, customer_id: acct.customer_id, type: 'rfq', status: 'Quoting', notes, client_portal_visible: true, client_portal_name: `Quote request: ${title}`.slice(0, 140), is_active: true, shipping_address: str(body.ship_to, 300) || null }).select('id, quote_number').single()
+      if (!error) quote = data
+      else if (!/duplicate|unique/i.test(error.message)) return bad('Could not send the request. Please try again.', 500)
+    }
+    if (!quote) return bad('Could not send the request. Please try again.', 500)
+    await admin.from('quotation_lines').insert({ quotation_id: quote.id, line_number: 1, description: desc.slice(0, 300), quantity: qty, unit_of_measure: unit, unit_price: 0, line_total: 0 }).then(() => {}, () => {})
+    const { data: pc } = await admin.from('portal_clients').select('notify_emails').eq('id', acct.id).maybeSingle()
+    const to = (((pc as any)?.notify_emails || []) as string[]).filter(e => /@/.test(e))
+    await notifyTeam({ to: to.length ? to : NOTIFY_PROJECTS, from: acct.email, subject: `Quote request from ${company}: ${title}`, message: `${company} requested a quote for ${title} (${quote.quote_number}).`, html: `<p style="margin:0 0 6px;font-size:16px;font-weight:700">New quote request from the portal catalog</p><p style="margin:0 0 8px;font-size:14px"><strong>${esc(company)}</strong> · ${esc(title)} · ${esc(quote.quote_number)}</p><div style="background:#f5f6fa;border-left:3px solid #037f4c;padding:12px 16px;border-radius:0 8px 8px 0;font-size:13px;white-space:pre-wrap;line-height:1.5">${esc(notes)}</div>`, contextPath: `/sales/quotations?item=${quote.id}`, replyTo: acct.email })
+    await emailClient(acct.email, `Quote request received: ${title}`, `<p style="margin:0 0 10px;font-size:17px;font-weight:700">We have your quote request</p><p style="margin:0 0 8px;font-size:14px;line-height:1.6">Thank you for asking about <strong>${esc(title)}</strong> (${esc(quote.quote_number)}). Our team will review it and send your quote to your portal, usually within one business day.</p>${button(`${PORTAL_URL}/portal/projects`, 'Track your request')}`)
+    return J({ ok: true, id: quote.id, number: quote.quote_number })
   }
 
   if (action === 'project-create') {
@@ -586,7 +775,7 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
     if (action === 'quote-changes') {
       const msg = str(body.message, 4000)
       if (!msg) return bad('Tell us what you would like changed.')
-      await admin.from('comments').insert({ record_type: 'quotation', record_id: qq.id, author_email: acct.email, content: `Change request from client: ${msg}`, client_visible: true })
+      await admin.from('comments').insert({ record_type: 'quotation', record_id: qq.id, author_email: acct.email, content: `Change request from client: ${msg}`, client_visible: false })
       await notifyTeam({ to: NOTIFY_PROJECTS, from: acct.email, subject: `Quote change request: ${label}`, message: `${company} asked for changes to quote ${qq.quote_number}: ${msg.slice(0, 200)}`, html: `<p style="margin:0 0 6px;font-size:16px;font-weight:700">Quote change request</p><p style="margin:0 0 8px;font-size:14px">${esc(company)} · ${esc(qq.quote_number)}</p><div style="background:#f5f6fa;border-left:3px solid #037f4c;padding:12px 16px;font-size:14px;white-space:pre-wrap">${esc(msg)}</div>`, contextPath: `/sales/quotations?item=${qq.id}`, replyTo: acct.email })
       return J({ ok: true })
     }
@@ -600,7 +789,7 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
     if (!sig) return bad('Type your name to accept.')
     const { error } = await admin.from('quotations').update({ status: 'Accepted', updated_at: new Date().toISOString() }).eq('id', qq.id).eq('status', 'Sent')
     if (error) return bad('Could not accept the quote. Please try again.', 500)
-    await admin.from('comments').insert({ record_type: 'quotation', record_id: qq.id, author_email: acct.email, content: `Accepted online by ${sig} (${acct.email}) on ${new Date().toISOString()}${po ? ` · PO ${po}` : ''}.`, client_visible: true })
+    await admin.from('comments').insert({ record_type: 'quotation', record_id: qq.id, author_email: acct.email, content: `Accepted online by ${sig} (${acct.email}) on ${new Date().toISOString()}${po ? ` · PO ${po}` : ''}.`, client_visible: false })
     await notifyTeam({ to: Array.from(new Set([...NOTIFY_PROJECTS, ...NOTIFY_ORDERS])), from: acct.email, subject: `Quote accepted: ${qq.quote_number} · ${company}`, message: `${company} accepted quote ${qq.quote_number} in the portal${po ? ' (PO ' + po + ')' : ''}. The ERP converts it to a sales order automatically.`, html: `<p style="margin:0 0 6px;font-size:16px;font-weight:700">Quote accepted</p><p style="margin:0;font-size:14px;line-height:1.6"><strong>${esc(company)}</strong> accepted <strong>${esc(qq.quote_number)}</strong>${po ? ` with PO ${esc(po)}` : ''}. Signed: ${esc(sig)}. The ERP auto-converts accepted quotes to a sales order; check the quote for any missing details it is waiting on.</p>`, contextPath: `/sales/quotations?item=${qq.id}`, replyTo: acct.email })
     await emailClient(acct.email, `Quote ${qq.quote_number} accepted`, `<p style="margin:0 0 10px;font-size:17px;font-weight:700">Thank you</p><p style="margin:0 0 8px;font-size:14px;line-height:1.6">You accepted quote <strong>${esc(qq.quote_number)}</strong>. We are turning it into an order now and will confirm the schedule shortly.</p>${button(`${PORTAL_URL}/portal/orders`, 'Track your orders')}`)
     return J({ ok: true })
@@ -667,6 +856,86 @@ async function confirmBooking(o: { id: string; acct: { email: string; name: stri
 
 // ═══════════════════════════ Staff actions ═══════════════════════════
 async function staffAction(action: string, body: any, staff: string): Promise<NextResponse> {
+  // Portal catalog: list, refresh from byndgrn.com, and show or hide items in every portal.
+  if (action === 'staff-catalog-list') {
+    const { data } = await admin.from('portal_catalog_items').select('id, sku, category, subcategory, name, specs, pack, image, is_visible, updated_at').order('sort')
+    return J({ items: ((data || []) as any[]).map(p => ({ ...p, image_url: imageUrl(p.image) })), source: CATALOG_SOURCE })
+  }
+  if (action === 'staff-catalog-toggle') {
+    const ids = (Array.isArray(body.ids) ? body.ids : [body.id]).map((x: any) => Number(x)).filter((n: number) => Number.isFinite(n) && n > 0).slice(0, 1000)
+    if (!ids.length) return bad('Nothing selected.')
+    const { error } = await admin.from('portal_catalog_items').update({ is_visible: !!body.visible, updated_at: new Date().toISOString() }).in('id', ids)
+    if (error) return bad(error.message, 500)
+    return J({ ok: true, by: staff })
+  }
+  // Invite a current client: link to the ERP customer, approve, and email a set-password link.
+  // Used both for direct invites and for approving an access request.
+  if (action === 'staff-invite') {
+    const customerId = str(body.customerId, 60)
+    const email = str(body.email, 200).toLowerCase()
+    const name = str(body.name, 120) || null
+    const requestId = str(body.requestId, 60)
+    if (!isUuid(customerId)) return bad('Pick the ERP customer this contact belongs to.')
+    if (!EMAIL_RE.test(email)) return bad('Enter a valid email.')
+    const { data: cust } = await admin.from('customers').select('id, company_name, customer_status, board, is_merged').eq('id', customerId).maybeSingle()
+    const cu = cust as any
+    if (!cu || cu.is_merged) return bad('Customer not found.')
+    // Leads can be invited any time. If we already sent them a quote, the email points to it;
+    // otherwise it invites them to browse the catalog and request one.
+    const isLead = String(cu.board || '').toLowerCase().startsWith('lead') || String(cu.customer_status || '').toLowerCase() === 'lead'
+    const { count: soCount } = await admin.from('sales_orders').select('id', { count: 'exact', head: true }).eq('customer_id', customerId)
+    let prospect = false, freshLead = false
+    if (isLead || !soCount) {
+      const { count: qCount } = await admin.from('quotations').select('id', { count: 'exact', head: true }).eq('customer_id', customerId).neq('type', 'rfq').not('is_active', 'is', false).in('status', ['Sent', 'Accepted', 'Converted'])
+      prospect = !!qCount
+      freshLead = !qCount
+    }
+    const { data: ex } = await admin.from('portal_clients').select('id, customer_id').ilike('email', likeExact(email)).maybeSingle()
+    let clientId = (ex as any)?.id as string | undefined
+    const now = new Date().toISOString()
+    if (clientId) {
+      await admin.from('portal_clients').update({ customer_id: customerId, company_name: cu.company_name, name: name || undefined, is_active: true, approved_at: now, approved_by: staff, updated_at: now }).eq('id', clientId)
+    } else {
+      const { data: ins, error } = await admin.from('portal_clients').insert({ email, name, company_name: cu.company_name, customer_id: customerId, is_active: true, signup_source: requestId ? 'request' : 'staff', approved_at: now, approved_by: staff, created_by: staff }).select('id').single()
+      if (error || !ins) return bad('Could not create the portal account.', 500)
+      clientId = (ins as any).id
+    }
+    const t = token()
+    await admin.from('portal_password_tokens').insert({ token: t, portal_client_id: clientId, expires_at: new Date(Date.now() + 1000 * 60 * 60 * 24 * 7).toISOString() })
+    const link = `${PORTAL_URL}/portal/set-password?token=${t}&welcome=1`
+    const first = esc(((name || '').trim().split(/\s+/)[0]) || 'there')
+    const sent = await emailClient(email, prospect ? `Your beyondGREEN quote is ready to review` : `Welcome to beyondGREEN, your client portal is ready`,
+      eyebrow(prospect ? 'Your quote is ready' : 'Your client portal')
+      + `<h1 style="margin:0 0 12px;font-size:26px;line-height:1.25;color:#06512f;font-weight:800">${prospect ? `Hi ${first}, your quote is waiting.` : `Welcome aboard, ${first}!`}</h1>`
+      + (prospect
+        ? `<p style="margin:0 0 6px">We set up a private beyondGREEN portal for <strong>${esc(cu.company_name)}</strong>. Your quote is inside, ready to review and accept online. Once you order, the same portal gives you:</p>`
+        : freshLead
+          ? `<p style="margin:0 0 6px">We set up a private beyondGREEN portal for <strong>${esc(cu.company_name)}</strong>. Browse our product catalog and request a quote in a few clicks. Once you order, the same portal gives you:</p>`
+          : `<p style="margin:0 0 6px">Your private beyondGREEN portal for <strong>${esc(cu.company_name)}</strong> is ready. Everything about your account now lives in one place:</p>`)
+      + featureGrid([
+          ['', 'Track every order', 'From confirmation to production to delivery.'],
+          ['', 'Reorder in a few clicks', 'Your products and pricing, ready to go.'],
+          ['', 'Quotes and invoices', 'Review quotes and download invoices anytime.'],
+          ['', 'Book a call', 'Pick a time that works for you.'],
+        ])
+      + button(link, prospect ? 'Set your password and see your quote' : freshLead ? 'Set your password and browse products' : 'Set your password')
+      + `<p style="margin:0;font-size:12.5px;color:#6b7a71">This invitation is just for you and expires in 7 days. Please do not forward it.</p>`,
+      { hero: true, preheader: `Your beyondGREEN portal for ${cu.company_name} is ready. Set your password to get started.` })
+    if (requestId && isUuid(requestId)) await admin.from('portal_access_requests').update({ status: 'Approved', customer_id: customerId, portal_client_id: clientId, reviewed_by: staff, reviewed_at: now }).eq('id', requestId)
+    return J({ ok: true, sent, clientId })
+  }
+
+  if (action === 'staff-request-decline') {
+    const id = str(body.requestId, 60)
+    if (!isUuid(id)) return bad('not found', 404)
+    const { data: r } = await admin.from('portal_access_requests').select('id, email, name, status').eq('id', id).maybeSingle()
+    const rr = r as any
+    if (!rr || rr.status !== 'Pending') return bad('This request was already handled.')
+    await admin.from('portal_access_requests').update({ status: 'Declined', decline_reason: str(body.reason, 500) || null, reviewed_by: staff, reviewed_at: new Date().toISOString() }).eq('id', id)
+    if (body.notify) await emailClient(rr.email, 'Your beyondGREEN portal request', `<p style="margin:0 0 10px;font-size:16px;font-weight:700">Thank you for your interest</p><p style="margin:0 0 8px;font-size:14px;line-height:1.6">The client portal is available to current beyondGREEN clients. We could not match your request to an active account. If you would like to work with us, please reply to this email and our team will be glad to help.</p>`)
+    return J({ ok: true })
+  }
+
   if (action === 'staff-approve') {
     const id = str(body.clientId, 60)
     const approve = body.approve !== false

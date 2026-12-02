@@ -11,7 +11,7 @@ import { randomUUID } from 'crypto'
 export const STAFF_DOMAINS = ['beyondgreenbiotech.com', 'byndgrn.com']
 export const COOKIE = 'bg_portal'
 export const SITE = process.env.NEXT_PUBLIC_SITE_URL || 'https://beyondgreen-erp.vercel.app'
-export const PORTAL_URL = process.env.NEXT_PUBLIC_PORTAL_URL || 'https://byndgrn-portal.vercel.app'
+export const PORTAL_URL = 'https://portal.byndgrn.com'
 export const RESEND_API_KEY = process.env.RESEND_API_KEY
 export const FROM_EMAIL = process.env.FROM_EMAIL || 'erp@beyondgreenbiotech.com'
 export const NOTIFY = 'Rudyp@beyondgreenbiotech.com'
@@ -44,6 +44,7 @@ export interface PortalAccount {
   approved_at: string | null
   onboarding: any
   onboarding_submitted_at: string | null
+  preview_by?: string | null
 }
 
 const ACCOUNT_COLS = 'id, customer_id, name, company_name, email, phone, title, signup_source, email_verified_at, approved_at, onboarding, onboarding_submitted_at, is_active'
@@ -51,12 +52,15 @@ const ACCOUNT_COLS = 'id, customer_id, name, company_name, email, phone, title, 
 export async function accountFromRequest(req: NextRequest): Promise<PortalAccount | null> {
   const token = req.cookies.get(COOKIE)?.value
   if (!token) return null
-  const { data: sess } = await admin.from('portal_sessions').select('portal_client_id, expires_at').eq('token', token).maybeSingle()
+  const { data: sess } = await admin.from('portal_sessions').select('portal_client_id, expires_at, preview_by').eq('token', token).maybeSingle()
   if (!sess) return null
   if (new Date((sess as any).expires_at).getTime() < Date.now()) return null
   const { data: c } = await admin.from('portal_clients').select(ACCOUNT_COLS).eq('id', (sess as any).portal_client_id).maybeSingle()
-  if (!c || !(c as any).is_active) return null
-  return c as any
+  if (!c) return null
+  const preview_by = ((sess as any).preview_by as string | null) || null
+  // Staff preview may open any account read-only; clients must be active, approved and linked.
+  if (!preview_by && (!(c as any).is_active || !(c as any).approved_at || !(c as any).customer_id)) return null
+  return { ...(c as any), preview_by }
 }
 
 export async function staffEmail(req: NextRequest): Promise<string | null> {
@@ -74,18 +78,68 @@ export function token(): string {
 }
 
 // ── Email ────────────────────────────────────────────────────
-export function shell(inner: string): string {
-  return `<div style="font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:0 auto;border:1px solid #ECEEF3;border-radius:12px;overflow:hidden">`
-    + `<div style="background:#037f4c;padding:16px 22px"><span style="color:#ffffff;font-weight:700;font-size:16px">beyondGREEN</span></div>`
-    + `<div style="padding:22px;color:#1A1D2E">${inner}</div>`
-    + `<div style="padding:0 22px 20px"><p style="margin:0;font-size:12px;color:#9ca3af">beyondGREEN biotech · 1202 E. Wakeham Ave., Santa Ana, CA 92705 · Questions? Reply to this email.</p></div></div>`
+const EMAIL_ASSETS = 'https://portal.byndgrn.com/portal'
+const G = '#0b8a4f'      // brand green
+const GD = '#06512f'     // deep green
+const GL = '#eaf7f0'     // mint
+
+export type ShellOpts = { preheader?: string; hero?: boolean }
+
+export function shell(inner: string, opts: ShellOpts = {}): string {
+  const font = `font-family:'Segoe UI',Helvetica,Arial,sans-serif`
+  const pre = opts.preheader
+    ? `<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent">${esc(opts.preheader)}&#8199;&#65279;&#847;&#8199;&#65279;&#847;&#8199;&#65279;&#847;</div>`
+    : ''
+  const hero = opts.hero
+    ? `<tr><td style="padding:0"><img src="${EMAIL_ASSETS}/email-hero.jpg" width="600" alt="beyondGREEN compostable products" style="display:block;width:100%;max-width:600px;height:auto;border:0"></td></tr>`
+    : ''
+  return `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"></head>`
+    + `<body style="margin:0;padding:0;background:#f2f5f3">${pre}`
+    + `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f2f5f3;${font}"><tr><td align="center" style="padding:28px 12px">`
+    + `<table role="presentation" width="600" cellpadding="0" cellspacing="0" style="width:100%;max-width:600px;background:#ffffff;border-radius:16px;overflow:hidden;box-shadow:0 2px 10px rgba(6,81,47,.08)">`
+    // brand stripe + logo
+    + `<tr><td style="height:6px;line-height:6px;font-size:0;background:${G};background-image:linear-gradient(90deg,${GD},${G},#6cc24a)">&nbsp;</td></tr>`
+    + `<tr><td align="center" style="padding:26px 24px 18px"><a href="https://byndgrn.com" style="text-decoration:none"><img src="${EMAIL_ASSETS}/logo.png" width="170" alt="beyondGREEN biotech" style="display:block;width:170px;height:auto;border:0"></a></td></tr>`
+    + hero
+    // content
+    + `<tr><td style="padding:30px 36px 8px;color:#16231c;font-size:15px;line-height:1.65">${inner}</td></tr>`
+    // trust strip
+    + `<tr><td style="padding:18px 36px 28px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${GL};border-radius:12px"><tr>`
+    + `<td style="padding:14px 18px;font-size:12px;color:${GD};line-height:1.5"><strong>Made in Santa Ana, California.</strong> Plant-based, compostable products that are BPI certified, T&Uuml;V Austria certified and USDA BioPreferred.</td>`
+    + `</tr></table></td></tr>`
+    // footer
+    + `<tr><td style="background:${GD};padding:22px 36px;color:#cfe9da;font-size:12px;line-height:1.7">`
+    + `<div style="color:#ffffff;font-weight:700;font-size:13px;margin-bottom:4px">beyondGREEN biotech</div>`
+    + `1202 E. Wakeham Ave., Santa Ana, CA 92705<br>`
+    + `<a href="https://byndgrn.com" style="color:#ffffff;text-decoration:none">byndgrn.com</a> &nbsp;&middot;&nbsp; <a href="tel:+18663649466" style="color:#ffffff;text-decoration:none">(866) 364-9466</a> &nbsp;&middot;&nbsp; <a href="https://portal.byndgrn.com" style="color:#ffffff;text-decoration:none">Client portal</a><br>`
+    + `<span style="color:#9cc9b0">Questions? Just reply to this email and our team will help.</span>`
+    + `</td></tr>`
+    + `</table></td></tr></table></body></html>`
 }
 
 export function button(href: string, label: string): string {
-  return `<div style="margin:16px 0"><a href="${esc(href)}" style="display:inline-block;background:#037f4c;color:#ffffff;text-decoration:none;padding:11px 22px;border-radius:6px;font-size:14px;font-weight:600">${esc(label)}</a></div>`
+  return `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:22px 0"><tr><td style="border-radius:999px;background:${G};box-shadow:0 4px 12px rgba(11,138,79,.28)">`
+    + `<a href="${esc(href)}" style="display:inline-block;padding:14px 30px;color:#ffffff;text-decoration:none;font-size:15px;font-weight:700;border-radius:999px">${esc(label)} &rarr;</a></td></tr></table>`
 }
 
-export async function sendEmail(opts: { to: string[]; subject: string; html: string; replyTo?: string | null; cc?: string[] }): Promise<boolean> {
+// Small "what you can do" grid used in welcome emails.
+export function featureGrid(items: Array<[string, string, string]>): string {
+  const cell = ([icon, title, text]: [string, string, string]) =>
+    `<td width="50%" valign="top" style="padding:6px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f7faf8;border:1px solid #e3eee7;border-radius:12px"><tr><td style="padding:14px 14px 12px">`
+    + (icon ? `<div style="font-size:22px;line-height:1">${icon}</div>` : `<div style="width:28px;height:4px;border-radius:2px;background:${G}"></div>`)
+    + `<div style="font-weight:700;font-size:14px;color:#16231c;margin:8px 0 2px">${esc(title)}</div>`
+    + `<div style="font-size:12.5px;color:#5b6b62;line-height:1.5">${esc(text)}</div></td></tr></table></td>`
+  let rows = ''
+  for (let i = 0; i < items.length; i += 2) rows += `<tr>${cell(items[i])}${items[i + 1] ? cell(items[i + 1]) : '<td></td>'}</tr>`
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:6px -6px 4px">${rows}</table>`
+}
+
+export function eyebrow(text: string): string {
+  return `<div style="display:inline-block;background:${GL};color:${G};font-size:11px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;padding:5px 12px;border-radius:999px;margin-bottom:12px">${esc(text)}</div>`
+}
+
+export const CLIENT_REPLY_TO = process.env.PORTAL_REPLY_TO || 'info@byndgrn.com'
+export async function sendEmail(opts: { to: string[]; subject: string; html: string; replyTo?: string | null; cc?: string[]; bcc?: string[]; shell?: ShellOpts }): Promise<boolean> {
   if (!RESEND_API_KEY || !opts.to.length) return false
   try {
     const res = await fetch('https://api.resend.com/emails', {
@@ -95,18 +149,19 @@ export async function sendEmail(opts: { to: string[]; subject: string; html: str
         from: `beyondGREEN <${FROM_EMAIL}>`,
         to: opts.to,
         cc: opts.cc && opts.cc.length ? opts.cc : undefined,
+        bcc: opts.bcc && opts.bcc.length ? opts.bcc : undefined,
         reply_to: opts.replyTo ? [opts.replyTo] : [NOTIFY],
         subject: opts.subject,
-        html: shell(opts.html),
+        html: shell(opts.html, opts.shell),
       }),
     })
     return res.ok
   } catch { return false }
 }
 
-// Client-facing email: always CC Rudyp, like the rest of the portal.
-export async function emailClient(to: string, subject: string, inner: string): Promise<boolean> {
-  return sendEmail({ to: [to], cc: [NOTIFY], subject, html: inner })
+// Client-facing email: no team names. Replies go to the shared inbox; the team gets a blind copy.
+export async function emailClient(to: string, subject: string, inner: string, opts: ShellOpts = {}): Promise<boolean> {
+  return sendEmail({ to: [to], bcc: [NOTIFY], replyTo: CLIENT_REPLY_TO, subject, html: inner, shell: opts })
 }
 
 // ERP bell notification + email to the team.

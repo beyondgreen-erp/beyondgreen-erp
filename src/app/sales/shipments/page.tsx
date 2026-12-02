@@ -122,6 +122,9 @@ export default function ShipmentsPage() {
   // Ultron: line items pulled live from the Inventory board via the linked sales order.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [soLines, setSoLines] = useState<any[]>([])
+// What actually went out in THIS shipment (a partial ships less than the order).
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const [shipLines, setShipLines] = useState<any[]>([])
   const [qtyEdit, setQtyEdit] = useState<any | null>(null)
   const [lineMsg, setLineMsg] = useState('')
   const [histKey, setHistKey] = useState(0)
@@ -231,7 +234,11 @@ export default function ShipmentsPage() {
 
   // ── Panel open/save ───────────────────────────────────────
   function openEdit(s: Shipment) {
-    setEditing(s); setForm({ ...s }); setOpen(true); setSoLines([]); setDocsPayload(null); setDocsSynthetic(false)
+    setEditing(s); setForm({ ...s }); setOpen(true); setSoLines([]);
+setShipLines([])
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+sb.from('shipment_lines').select('order_line_id, sku, qty_shipped').eq('shipment_id', s.id).then(({ data }: any) => setShipLines((data as any[]) || []))
+ setDocsPayload(null); setDocsSynthetic(false)
     if (s.sales_order_id) {
       // Line items: read the denormalized fields on each line (no products embed —
       // sales_order_lines has no FK to products, so an embed would error the query).
@@ -896,7 +903,7 @@ export default function ShipmentsPage() {
                             <div key={l.id} className="flex items-center justify-between rounded-lg bg-[#F9FAFB] px-3 py-2 text-xs gap-3">
                               <div className="min-w-0 truncate"><span className="font-mono text-[#1A1D2E]">{l.sku || '—'}</span> <span className="text-gray-500">{l.description || ''}</span></div>
                               <div className="flex items-center gap-3 shrink-0">
-                                <span className="text-gray-500">Ship qty <b className="text-[#1A1D2E]">{l.quantity ?? l.qty ?? '—'}</b>{normalizeUom(l.unit_of_measure) ? ' ' + normalizeUom(l.unit_of_measure) : ''}</span>
+                                <span className="text-gray-500">{shipLines.length ? <>Shipped <b className="text-[#1A1D2E]">{shipLines.filter(x => x.order_line_id ? x.order_line_id === l.id : String(x.sku || '').toUpperCase() === String(l.sku || '').toUpperCase()).reduce((t, x) => t + (Number(x.qty_shipped) || 0), 0)}</b> of {l.quantity ?? l.qty ?? 0}</> : <>Ship qty <b className="text-[#1A1D2E]">{l.quantity ?? l.qty ?? '—'}</b></>}{normalizeUom(l.unit_of_measure) ? ' ' + normalizeUom(l.unit_of_measure) : ''}</span>
                                 <button onClick={() => { setLineMsg(''); setQtyEdit(l) }} className="text-[11px] font-semibold text-blue-600 hover:underline" title="Edit the ship quantity (a reason is required; logged in History)">✎ Edit</button>
                                 <span className={linked ? 'text-emerald-600' : 'text-amber-600'} title={linked ? 'Linked to Inventory' : 'Not linked to an Inventory SKU'}>{linked ? '● Inventory' : '○ Unlinked'}</span>
                               </div>
@@ -904,7 +911,7 @@ export default function ShipmentsPage() {
                           )})}
                         </div>
                       )}
-                      <p className="text-[10px] text-gray-400 mt-1.5">Pulled live from the Inventory board via the linked sales order. Inventory is the source of truth for product data.</p>
+                      <p className="text-[10px] text-gray-400 mt-1.5">Shipped = what went out in this shipment, of the full order quantity. Pulled live from the linked sales order; Inventory is the source of truth for product data.</p>
                     </div>
                   )}
                   <div className="border-t border-[#E4E6EE] pt-4">

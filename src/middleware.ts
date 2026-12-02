@@ -9,6 +9,7 @@ const ALLOWED_DOMAINS = ['beyondgreenbiotech.com', 'byndgrn.com']
 // so clients can never reach the staff login by trimming the URL. The built-in
 // default guarantees isolation even if the env var isn't inlined into the Edge runtime.
 const PORTAL_HOSTS = Array.from(new Set([
+  'portal.byndgrn.com',
   'byndgrn-portal.vercel.app',
   ...(process.env.NEXT_PUBLIC_PORTAL_HOSTS || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean),
 ]))

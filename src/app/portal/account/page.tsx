@@ -39,7 +39,7 @@ function AccountBody() {
     try {
       const { ok, data } = await api('onboarding-save', { onboarding: ob, submit })
       if (!ok) { setErr(data.error || 'Could not save.'); return }
-      setMsg(submit ? 'Submitted. Our team will review and approve your account, usually within one business day.' : 'Saved.')
+      setMsg(submit ? 'Submitted. Thank you, your account details are updated.' : 'Saved.')
       await reload()
     } finally { setBusy('') }
   }
@@ -110,7 +110,7 @@ function AccountBody() {
                 <p className="text-sm font-semibold" style={{ color: INK }}>{s.slot}</p>
                 <p className="text-[11px] text-gray-500 mb-2">{s.hint}</p>
                 <FileDrop kind="onboarding" label="Upload" onUploaded={f => set('files', [...(ob.files || []), { ...f, slot: s.slot }])} />
-                {mine.map((f: any) => <p key={f.path} className="text-xs mt-1">📎 {f.name} <button onClick={() => set('files', (ob.files || []).filter((x: any) => x.path !== f.path))} className="text-gray-400 hover:text-red-500 ml-1">remove</button></p>)}
+                {mine.map((f: any) => <p key={f.path} className="text-xs mt-1"> {f.name} <button onClick={() => set('files', (ob.files || []).filter((x: any) => x.path !== f.path))} className="text-gray-400 hover:text-red-500 ml-1">remove</button></p>)}
               </div>
             )
           })}

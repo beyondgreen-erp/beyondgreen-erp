@@ -37,18 +37,18 @@ export default function SetPasswordPage() {
   }
 
   if (done) {
-    const next = signedIn ? (welcome ? '/portal/account' : '/portal') : '/portal'
+    const next = '/portal'
     return (
-      <AuthShell eyebrow={welcome ? 'Email confirmed' : 'Password updated'} title={welcome ? <>Welcome to <span className="pa-grad">beyondGREEN.</span></> : <>You&apos;re <span className="pa-grad">all set.</span></>}
-        subtitle={signedIn ? (welcome ? 'Next, a few details so we can set up your account. Save anytime and come back.' : 'You are signed in.') : 'You can now sign in to your portal.'}>
-        <a href={next} className="pa-btn" style={{ textDecoration: 'none' }}>{signedIn ? (welcome ? 'Continue to onboarding  →' : 'Open my portal  →') : 'Go to sign in  →'}</a>
+      <AuthShell eyebrow={welcome ? 'Account ready' : 'Password updated'} title={welcome ? <>Welcome to <span className="pa-grad">beyondGREEN.</span></> : <>You&apos;re <span className="pa-grad">all set.</span></>}
+        subtitle={signedIn ? (welcome ? 'Your portal is ready. You can track orders, reorder and review quotes now.' : 'You are signed in.') : 'You can now sign in to your portal.'}>
+        <a href={next} className="pa-btn" style={{ textDecoration: 'none' }}>{signedIn ? 'Open my portal  →' : 'Go to sign in  →'}</a>
       </AuthShell>
     )
   }
 
   return (
-    <AuthShell eyebrow={welcome ? 'Confirm your email' : 'Set your password'} title={welcome ? <>One last step to <span className="pa-grad">get started.</span></> : <>Choose a <span className="pa-grad">new password.</span></>}
-      subtitle={welcome ? 'Set a password to confirm your email and open your portal.' : 'Use at least 6 characters.'}
+    <AuthShell eyebrow={welcome ? 'Accept your invitation' : 'Set your password'} title={welcome ? <>One last step to <span className="pa-grad">get started.</span></> : <>Choose a <span className="pa-grad">new password.</span></>}
+      subtitle={welcome ? 'Set a password to open your beyondGREEN client portal.' : 'Use at least 6 characters.'}
       below={<>Link expired? <AuthLink href="/portal/forgot">Send a new one</AuthLink></>}>
       <form onSubmit={submit} style={{ display: 'grid', gap: 14 }}>
         {error && <div className="pa-err">{error}</div>}

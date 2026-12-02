@@ -25,16 +25,16 @@ function OrderCard({ o, onReorder }: { o: any; onReorder: (o: any) => void }) {
       <summary className="flex items-center gap-3 px-4 py-3 cursor-pointer hover:bg-[#FAFBFD]">
         <div className="min-w-0 flex-1">
           <p className="font-bold text-sm" style={{ color: INK }}>SO {o.number}{o.po ? <span className="text-gray-500 font-medium"> · PO {o.po}</span> : null}</p>
-          <p className="text-xs text-gray-500 mt-0.5">Ordered {fmtDate(o.date)}{o.ship_by ? ` · ship by ${fmtDate(o.ship_by)}` : ''}{o.shipped_on ? ` · shipped ${fmtDate(o.shipped_on)}` : ''}</p>
+          <p className="text-xs text-gray-500 mt-0.5">Ordered {fmtDate(o.date)}{o.ship_by ? ` · ship by ${fmtDate(o.ship_by)}` : ''}{o.shipped_on ? ` · shipped ${fmtDate(o.shipped_on)}` : ''}{o.lines.length > 1 ? ` · ${o.lines.length} items` : ''}{o.summary ? <span className="font-semibold text-[#1D4ED8]"> · {o.summary}</span> : null}</p>
         </div>
         <Pill tone={o.stage?.tone}>{o.stage?.label}</Pill>
       </summary>
       <div className="px-4 pb-4 pt-1 border-t border-[#F1F3F9] space-y-3">
         {o.lines.length > 0 && (
-          <div className="overflow-x-auto"><table className="w-full text-xs min-w-[460px]">
-            <thead><tr className="text-gray-400 text-[10px] uppercase"><th className="text-left py-1.5">Item</th><th className="text-right py-1.5">Ordered</th><th className="text-right py-1.5">Shipped</th><th className="text-right py-1.5">Price</th></tr></thead>
+          <div className="overflow-x-auto"><table className="w-full text-xs min-w-[560px]">
+            <thead><tr className="text-gray-400 text-[10px] uppercase"><th className="text-left py-1.5">Item</th><th className="text-right py-1.5">Ordered</th><th className="text-right py-1.5">Shipped</th><th className="text-right py-1.5">Price</th><th className="text-right py-1.5 pl-3">Status</th></tr></thead>
             <tbody>{o.lines.map((l: any, i: number) => (
-              <tr key={i} className="border-t border-[#F3F4F8]"><td className="py-1.5 pr-2"><span className="font-semibold text-gray-700">{l.sku}</span> {l.description}</td><td className="text-right">{qty(l.quantity)} {l.unit || ''}</td><td className="text-right">{qty(l.shipped)}</td><td className="text-right">{l.unit_price != null ? money(l.unit_price) : ''}</td></tr>
+              <tr key={i} className="border-t border-[#F3F4F8]"><td className="py-1.5 pr-2"><span className="font-semibold text-gray-700">{l.sku}</span> {l.description}</td><td className="text-right">{qty(l.quantity)} {l.unit || ''}</td><td className="text-right">{qty(l.shipped)}</td><td className="text-right">{l.unit_price != null ? money(l.unit_price) : ''}</td><td className="text-right pl-3 whitespace-nowrap">{l.stage ? <span className="inline-flex flex-col items-end gap-0.5"><Pill tone={l.stage.tone}>{l.stage.label}</Pill>{l.stage.detail ? <span className="text-[10px] text-gray-400">{l.stage.detail}</span> : null}</span> : null}</td></tr>
             ))}</tbody>
           </table></div>
         )}
@@ -103,15 +103,15 @@ function NewOrder({ catalog, prefill, onDone, onCancel }: { catalog: any; prefil
       <div className="flex items-center justify-between"><h2 className="text-lg font-bold" style={{ color: INK }}>New order</h2><button onClick={onCancel} className="text-sm text-gray-400 hover:text-gray-600">Close</button></div>
 
       <section>
-        <p className={labelCls}>Items you buy</p>
-        {items.length === 0 ? <p className="text-sm text-gray-500">No order history yet. Search below, or just attach your PO.</p> : (
+        <p className={labelCls}>Your products</p>
+        {items.length === 0 ? <p className="text-sm text-gray-500">No products on your account yet. Attach your PO below and we will set up your items.</p> : (
           <div className="divide-y divide-[#F1F3F9] border border-[#EEF0F4] rounded-xl">
             {items.map((i: any) => (
               <div key={key(i)} className="flex items-center gap-3 px-3 py-2.5">
                 {i.image ? <img src={i.image} alt="" className="w-10 h-10 rounded-lg object-contain bg-[#F7F8FA] shrink-0" /> : <span className="w-10 h-10 rounded-lg bg-[#F1F5F2] shrink-0" />}
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-semibold truncate" style={{ color: INK }}>{i.name || i.description}</p>
-                  <p className="text-[11px] text-gray-500">{i.sku}{i.case_qty ? ` · ${qty(i.case_qty)}/case` : ''} · last ordered {fmtDate(i.last_ordered)}{i.last_qty ? ` (${qty(i.last_qty)} ${i.unit || ''})` : ''}{i.last_price != null ? ` · ${money(i.last_price)}/${(i.unit || 'unit').toLowerCase()}` : ''}{i.discontinued ? ' · discontinued' : ''}</p>
+                  <p className="text-[11px] text-gray-500">{i.sku}{i.case_qty ? ` · ${qty(i.case_qty)}/case` : ''} · {i.last_ordered ? `last ordered ${fmtDate(i.last_ordered)}` : `quoted ${fmtDate(i.quoted_on)}`}{i.last_qty ? ` (${qty(i.last_qty)} ${i.unit || ''})` : ''}{i.last_price != null ? ` · ${money(i.last_price)}/${(i.unit || 'unit').toLowerCase()}` : ''}{i.discontinued ? ' · discontinued' : ''}</p>
                 </div>
                 <input inputMode="numeric" placeholder="Qty" className="w-20 border border-[#E4E6EE] rounded-lg px-2 py-1.5 text-sm text-right" value={inCart(i)?.quantity || ''} onChange={e => setQty(i, e.target.value.replace(/[^0-9.]/g, ''))} />
                 <span className="w-10 text-[11px] text-gray-400">{i.unit || ''}</span>
@@ -122,8 +122,8 @@ function NewOrder({ catalog, prefill, onDone, onCancel }: { catalog: any; prefil
       </section>
 
       <section>
-        <p className={labelCls}>Add another product</p>
-        <input className={inputCls} placeholder="Search by name or SKU (e.g. fork, jumbo straw, 13 gallon)" value={q} onChange={e => setQ(e.target.value)} />
+        <p className={labelCls}>Search your products</p>
+        <input className={inputCls} placeholder="Search your products by name or SKU" value={q} onChange={e => setQ(e.target.value)} />
         {search.length > 0 && (
           <div className="mt-2 divide-y divide-[#F1F3F9] border border-[#EEF0F4] rounded-xl max-h-72 overflow-auto">
             {search.map((i: any) => (
@@ -149,7 +149,7 @@ function NewOrder({ catalog, prefill, onDone, onCancel }: { catalog: any; prefil
         <label className="block"><span className={labelCls}>Requested ship date</span><input type="date" className={inputCls} value={shipDate} onChange={e => setShipDate(e.target.value)} min={new Date().toISOString().slice(0, 10)} /></label>
         <div className="sm:col-span-2">
           <span className={labelCls}>Attach your PO (optional)</span>
-          {poFile ? <p className="text-sm">📄 {poFile.name} <button onClick={() => setPoFile(null)} className="ml-2 text-xs text-gray-400 hover:text-red-500">remove</button></p> : <FileDrop kind="po" multiple={false} label="Drop your PO or tap to upload" onUploaded={f => setPoFile(f)} />}
+          {poFile ? <p className="text-sm"> {poFile.name} <button onClick={() => setPoFile(null)} className="ml-2 text-xs text-gray-400 hover:text-red-500">remove</button></p> : <FileDrop kind="po" multiple={false} label="Drop your PO or tap to upload" onUploaded={f => setPoFile(f)} />}
         </div>
         <label className="block sm:col-span-2"><span className={labelCls}>Ship to</span><textarea rows={2} className={inputCls} value={shipTo} onChange={e => setShipTo(e.target.value)} /></label>
         <label className="block sm:col-span-2"><span className={labelCls}>Delivery requirements</span><input className={inputCls} placeholder="Receiving hours, liftgate, appointment, dock…" value={delivery} onChange={e => setDelivery(e.target.value)} /></label>
@@ -179,6 +179,12 @@ function OrdersBody() {
   }, [])
   useEffect(() => { load() }, [load])
   useEffect(() => { if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('new') === '1') setOrdering([]) }, [])
+  // Reorder link from the overview: /portal/orders?reorder=<sales order id>
+  useEffect(() => {
+    const id = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('reorder') : null
+    const o = id ? (data?.orders || []).find((x: any) => x.id === id) : null
+    if (o && o.lines?.length) setOrdering(o.lines.map((l: any) => ({ product_id: l.product_id || null, sku: l.sku, description: l.description, unit: l.unit, last_price: l.unit_price, quantity: l.quantity })))
+  }, [data])
 
   const open = useMemo(() => (data?.orders || []).filter((o: any) => o.open), [data])
   const closed = useMemo(() => (data?.orders || []).filter((o: any) => !o.open), [data])
