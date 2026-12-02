@@ -14,6 +14,7 @@ import {
   BOOKING_HOST, SLOT_MINUTES, BOOKING_TZ, candidateSlots, outlookBusy, freeSlots, createZoomMeeting,
   createOutlookEvent, cancelOutlookEvent, fmtSlot,
 } from '@/lib/portalBooking'
+import { manualLineStage } from '@/lib/lineStatus'
 import { CATEGORIES, CATALOG_SOURCE, imageUrl } from '@/lib/portalCatalog'
 
 export const dynamic = 'force-dynamic'
@@ -62,7 +63,10 @@ function lineStage(l: any, order: { label: string; tone: any }): { label: string
   if (shipped > 0) return { label: 'Partially Shipped', tone: 'blue', detail: `${shipped.toLocaleString('en-US')} of ${ordered.toLocaleString('en-US')} shipped` }
   if (closed || ['Shipped', 'Ready to Ship', 'Ready for Pickup', 'On Hold'].includes(order.label)) return order
   if (l.stock_item) return { label: 'Ready to Ship', tone: 'blue', detail: 'From stock' }
-  const wo = String(l.wo_status || l.production_status || '').toLowerCase()
+  // A status the team set on the line wins over everything worked out automatically.
+  const manual = manualLineStage(l.production_status)
+  if (manual) return manual
+  const wo = String(l.wo_status || '').toLowerCase()
   const woStarted = /qc|quality|complete|progress|production|running/.test(wo)
   // Bought-in item (print plate, packaging, resale goods): show where the purchase is.
   if (l.buy) {
@@ -250,7 +254,11 @@ export async function GET(req: NextRequest, { params }: { params: { action: stri
     const { data: cust } = await admin.from('customers').select('company_name, merged_from_names').eq('id', acct.customer_id).maybeSingle()
     const names = [(cust as any)?.company_name, ...(((cust as any)?.merged_from_names || []) as string[])].filter(Boolean)
     if (names.length) {
-      const { data: ps } = await admin.from('shipments').select('ship_date, order_date, po_number, carrier, tracking_number, delivery_status, total_value').is('sales_order_id', null).in('customer_name', names).order('ship_date', { ascending: false, nullsFirst: false }).limit(150)
+      // QuickBooks spelled names many ways ("City of X", "City of X, WA", "City of X, Washington"),
+      // so match each known name and anything that starts with it followed by a comma.
+      const safe = names.map(n => String(n).replace(/[(),"*%\\]/g, ' ').replace(/\s+/g, ' ').trim()).filter(n => n.length >= 5)
+      const or = safe.flatMap(n => [`customer_name.ilike."${n}"`, `customer_name.ilike."${n},*"`]).join(',')
+      const { data: ps } = or ? await admin.from('shipments').select('ship_date, order_date, po_number, carrier, tracking_number, delivery_status, total_value').is('sales_order_id', null).or(or).order('ship_date', { ascending: false, nullsFirst: false }).limit(150) : { data: [] as any[] }
       past_shipments = ((ps || []) as any[]).map(s => ({ date: s.ship_date || s.order_date, po: s.po_number, carrier: s.carrier, tracking: s.tracking_number, status: s.delivery_status, total: num(s.total_value) }))
     }
     return J({ approved, orders: mapped, past_shipments, invoices, requests })
@@ -872,13 +880,15 @@ async function staffAction(action: string, body: any, staff: string): Promise<Ne
     const { data: cust } = await admin.from('customers').select('id, company_name, customer_status, board, is_merged').eq('id', customerId).maybeSingle()
     const cu = cust as any
     if (!cu || cu.is_merged) return bad('Customer not found.')
-    // Leads are invited only once we have sent them a quote, so their quote is waiting in the portal.
+    // Leads can be invited any time. If we already sent them a quote, the email points to it;
+    // otherwise it invites them to browse the catalog and request one.
     const isLead = String(cu.board || '').toLowerCase().startsWith('lead') || String(cu.customer_status || '').toLowerCase() === 'lead'
     const { count: soCount } = await admin.from('sales_orders').select('id', { count: 'exact', head: true }).eq('customer_id', customerId)
-    const prospect = isLead || !soCount
-    if (prospect) {
+    let prospect = false, freshLead = false
+    if (isLead || !soCount) {
       const { count: qCount } = await admin.from('quotations').select('id', { count: 'exact', head: true }).eq('customer_id', customerId).neq('type', 'rfq').not('is_active', 'is', false).in('status', ['Sent', 'Accepted', 'Converted'])
-      if (!qCount) return bad('This lead has no sent quote yet. Send them a quote first, then invite them so it is waiting in their portal.')
+      prospect = !!qCount
+      freshLead = !qCount
     }
     const { data: ex } = await admin.from('portal_clients').select('id, customer_id').ilike('email', likeExact(email)).maybeSingle()
     let clientId = (ex as any)?.id as string | undefined
@@ -899,14 +909,16 @@ async function staffAction(action: string, body: any, staff: string): Promise<Ne
       + `<h1 style="margin:0 0 12px;font-size:26px;line-height:1.25;color:#06512f;font-weight:800">${prospect ? `Hi ${first}, your quote is waiting.` : `Welcome aboard, ${first}!`}</h1>`
       + (prospect
         ? `<p style="margin:0 0 6px">We set up a private beyondGREEN portal for <strong>${esc(cu.company_name)}</strong>. Your quote is inside, ready to review and accept online. Once you order, the same portal gives you:</p>`
-        : `<p style="margin:0 0 6px">Your private beyondGREEN portal for <strong>${esc(cu.company_name)}</strong> is ready. Everything about your account now lives in one place:</p>`)
+        : freshLead
+          ? `<p style="margin:0 0 6px">We set up a private beyondGREEN portal for <strong>${esc(cu.company_name)}</strong>. Browse our product catalog and request a quote in a few clicks. Once you order, the same portal gives you:</p>`
+          : `<p style="margin:0 0 6px">Your private beyondGREEN portal for <strong>${esc(cu.company_name)}</strong> is ready. Everything about your account now lives in one place:</p>`)
       + featureGrid([
           ['', 'Track every order', 'From confirmation to production to delivery.'],
           ['', 'Reorder in a few clicks', 'Your products and pricing, ready to go.'],
           ['', 'Quotes and invoices', 'Review quotes and download invoices anytime.'],
           ['', 'Book a call', 'Pick a time that works for you.'],
         ])
-      + button(link, prospect ? 'Set your password and see your quote' : 'Set your password')
+      + button(link, prospect ? 'Set your password and see your quote' : freshLead ? 'Set your password and browse products' : 'Set your password')
       + `<p style="margin:0;font-size:12.5px;color:#6b7a71">This invitation is just for you and expires in 7 days. Please do not forward it.</p>`,
       { hero: true, preheader: `Your beyondGREEN portal for ${cu.company_name} is ready. Set your password to get started.` })
     if (requestId && isUuid(requestId)) await admin.from('portal_access_requests').update({ status: 'Approved', customer_id: customerId, portal_client_id: clientId, reviewed_by: staff, reviewed_at: now }).eq('id', requestId)
