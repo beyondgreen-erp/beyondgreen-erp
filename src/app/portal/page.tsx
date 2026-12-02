@@ -183,6 +183,14 @@ function Overview() {
 
   return (
     <div className="space-y-6">
+      <div className="rounded-2xl border-2 border-[#037f4c] bg-[#E9F5EE] px-5 py-4 flex flex-wrap items-center gap-3">
+        <div className="min-w-0 flex-1">
+          <p className="font-bold text-[15px]" style={{ color: INK }}>Need another order or have a question?</p>
+          <p className="text-[13px] text-gray-600">Place an order here, with or without a PO, or send us a message right from the portal. We reply within one business day.</p>
+        </div>
+        <button onClick={() => window.dispatchEvent(new Event('portal:message'))} className={btnGhostCls}>Message us</button>
+        <Link href="/portal/orders?new=1" className={btnCls} style={{ background: GREEN }}>Place an order</Link>
+      </div>
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <Stat label="Open orders" value={open.length} sub={requests.length ? `${requests.length} awaiting confirmation` : 'In progress with us'} href="/portal/orders" />
         <Stat label="In production" value={inProd.length} sub="Confirmed and being made" href="/portal/orders" />
