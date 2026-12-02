@@ -216,7 +216,7 @@ function Overview() {
                     <tbody className="divide-y divide-[#F1F3F6]">
                       {open.slice(0, 8).map(o => (
                         <tr key={o.id} className="hover:bg-[#FAFBFC]">
-                          <td className="px-5 py-3"><Link href={`/portal/orders#${o.id}`} className="font-semibold" style={{ color: INK }}>SO {o.number}</Link>{o.po && <span className="block text-[12px] text-gray-500">PO {o.po}</span>}</td>
+                          <td className="px-5 py-3"><Link href={`/portal/orders#${o.id}`} className="font-semibold" style={{ color: INK }}>SO {o.number}</Link>{o.po && <span className="block text-[12px] text-gray-500">PO {o.po}</span>}{o.summary && <span className="block text-[12px] font-semibold text-[#1D4ED8]">{o.summary}</span>}</td>
                           <td className="py-3 text-gray-600">{fmtDate(o.date)}</td>
                           <td className="py-3 text-gray-600">{o.ship_by ? fmtDate(o.ship_by) : '—'}</td>
                           <td className="py-3 pr-3"><Journey label={o.stage?.label} /></td>
