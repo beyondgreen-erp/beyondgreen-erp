@@ -47,8 +47,8 @@ export function compute(m: ModelInput): Results {
   const open = pos.filter(p => !p.shipped && p.wkOrdered <= orderWeek)
   const loadMap = new Map<string, Results['loads'][number]>()
   for (const p of open.sort((a, b) => (a.pickupDate || '9').localeCompare(b.pickupDate || '9') || a.po.localeCompare(b.po))) {
-    const key = p.load || 'Not assigned'
-    const g = loadMap.get(key) || { load: key, pos: 0, units: 0, pallets: 0 as number | null, pickup: p.pickupDate, mabdMin: p.mabd, mabdMax: p.mabd, wk: p.wkOrdered, status: '' }
+    const key = p.load || `Not assigned|${p.wkOrdered}`
+    const g = loadMap.get(key) || { load: p.load || 'Not assigned', pos: 0, units: 0, pallets: 0 as number | null, pickup: p.pickupDate, mabdMin: p.mabd, mabdMax: p.mabd, wk: p.wkOrdered, status: '' }
     g.pos++; g.units += p.units
     g.pallets = (g.pallets ?? 0) + (p.pallets ?? 0)
     if (p.mabd) { g.mabdMin = !g.mabdMin || p.mabd < g.mabdMin ? p.mabd : g.mabdMin; g.mabdMax = !g.mabdMax || p.mabd > g.mabdMax ? p.mabd : g.mabdMax }
