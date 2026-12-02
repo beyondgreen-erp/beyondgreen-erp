@@ -22,20 +22,10 @@ const icon = (f: any) => /pdf/i.test(f.mime || f.name) ? 'ti-file-type-pdf' : /s
 function Shell({ title, sub, children, wide }: { title?: string; sub?: string; children: React.ReactNode; wide?: boolean }) {
   return (
     <div className="min-h-screen bg-[#F3F6F4] text-[#16261d]" onContextMenu={e => e.preventDefault()}>
-      <header className="bg-white">
-        <div className={`${wide ? 'max-w-6xl' : 'max-w-2xl'} mx-auto px-5 pt-5`}>
-          <div className="flex items-start justify-between gap-4">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/api/dataroom/logo" alt="beyondGREEN biotech" className="h-12 w-auto" />
-            <div className="text-right leading-snug hidden sm:block" style={{ fontFamily: 'Arial, Helvetica, sans-serif' }}>
-              <p className="text-[11.5px] font-bold tracking-[0.15em] text-[#1F2937]">BEYONDGREEN BIOTECH, INC.</p>
-              <p className="text-[11px] text-[#6B7280]">1202 E. Wakeham Avenue</p>
-              <p className="text-[11px] text-[#6B7280]">Santa Ana, California 92705</p>
-              <p className="text-[11px] text-[#2ABF06]">beyondgreenbiotech.com</p>
-            </div>
-          </div>
-          <div className="flex gap-3 mt-3"><div className="flex-1 h-[3px] bg-[#2ABF06]" /><div className="flex-1 h-px bg-[#D1D5DB] mt-[1px]" /></div>
-          <p className="mt-2 text-[11px] font-bold tracking-[0.15em] text-[#2ABF06]">SECURE DATA ROOM</p>
+      <header className="bg-white border-b border-[#E3E8E5]">
+        <div className={`${wide ? 'max-w-6xl' : 'max-w-md'} mx-auto px-5 h-16 flex items-center gap-3`}>
+          <span className="w-9 h-9 rounded-xl flex items-center justify-center text-white" style={{ background: G }}><i className="ti ti-shield-lock text-[19px]" /></span>
+          <div className="leading-tight"><p className="font-extrabold text-[15px]" style={{ color: G }}>beyondGREEN</p><p className="text-[12px] text-gray-500">Secure Data Room</p></div>
         </div>
       </header>
       <main className={`${wide ? 'max-w-6xl' : 'max-w-md'} mx-auto px-5 py-8`}>
@@ -43,9 +33,6 @@ function Shell({ title, sub, children, wide }: { title?: string; sub?: string; c
         {sub && <p className="text-[14px] text-gray-600 mb-6 leading-relaxed">{sub}</p>}
         {children}
       </main>
-      <footer className={`${wide ? 'max-w-6xl' : 'max-w-2xl'} mx-auto px-5 pb-8`} style={{ fontFamily: 'Arial, Helvetica, sans-serif' }}>
-        <div className="border-t border-[#E5E7EB] pt-3 text-center text-[10.5px] text-[#6B7280] tracking-wide"><b className="text-[#1F2937] tracking-[0.15em]">BEYONDGREEN BIOTECH, INC.</b><span className="mx-3">1202 E. Wakeham Avenue, Santa Ana, CA 92705</span><span className="text-[#2ABF06]">beyondgreenbiotech.com</span></div>
-      </footer>
     </div>
   )
 }
@@ -230,7 +217,6 @@ function Room({ me, onLogout, onExpired }: { me: any; onLogout: () => void; onEx
         <div><h1 className="text-[22px] font-bold">{data?.room_name || me?.room_name}</h1><p className="text-[13px] text-gray-500">Signed in as {me?.viewer?.name || me?.viewer?.email}{me?.viewer?.company ? ' · ' + me.viewer.company : ''}</p></div>
         <div className="flex items-center gap-2">
           <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search documents" className="h-10 w-56 rounded-xl border border-[#D7DED9] px-3 text-[14px] bg-white" />
-          {!me?.preview && <a href="/api/dataroom/nda-pdf" target="_blank" rel="noreferrer" className="h-10 px-4 rounded-xl border border-[#D7DED9] bg-white text-[14px] inline-flex items-center"><i className="ti ti-file-certificate mr-1" />My signed NDA</a>}
           <button onClick={onLogout} className="h-10 px-4 rounded-xl border border-[#D7DED9] bg-white text-[14px]"><i className="ti ti-logout" /> Sign out</button>
         </div>
       </div>
