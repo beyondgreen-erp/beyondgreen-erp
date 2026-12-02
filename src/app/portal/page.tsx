@@ -174,10 +174,12 @@ function Overview() {
   const balance = invoices.reduce((s, i) => s + (Number(i.balance) || 0), 0)
   const requests: any[] = (orders?.requests || []).filter((r: any) => r.status === 'Submitted')
   const recentShipped = all.filter(o => !o.open).slice(0, 5)
+  // Older shipments imported from QuickBooks (no ERP order behind them). They make an account a client too.
+  const past: any[] = orders?.past_shipments || []
 
   if (loading) return <div className={`${cardCls} p-10 text-center text-sm text-gray-400`}>Loading your account…</div>
   // A quoted lead: no orders, invoices or order requests yet.
-  if (all.length === 0 && invoices.length === 0 && (orders?.requests || []).length === 0) return <ProspectOverview quotes={quotes} />
+  if (all.length === 0 && invoices.length === 0 && past.length === 0 && (orders?.requests || []).length === 0) return <ProspectOverview quotes={quotes} />
 
   return (
     <div className="space-y-6">
@@ -228,6 +230,23 @@ function Overview() {
                 </div>
               )}
           </section>
+
+          {recentShipped.length === 0 && past.length > 0 && (
+            <section className={cardCls}>
+              <div className="flex items-center justify-between px-5 py-4 border-b border-[#EEF0F4]">
+                <h2 className="font-semibold text-[15px]" style={{ color: INK }}>Recent shipments</h2>
+                <Link href="/portal/orders" className="text-[13px] font-semibold" style={{ color: GREEN }}>Order history</Link>
+              </div>
+              <div className="divide-y divide-[#F1F3F6]">
+                {past.slice(0, 5).map((p, i) => (
+                  <div key={i} className="px-5 py-3 flex flex-wrap items-center gap-3 justify-between">
+                    <div className="min-w-0"><p className="text-[14px] font-semibold" style={{ color: INK }}>{p.date ? `Shipped ${fmtDate(p.date)}` : 'Shipment'}{p.po ? <span className="text-gray-500 font-normal"> · PO {p.po}</span> : null}</p><p className="text-[12px] text-gray-500">{[p.carrier, p.total ? money(p.total) : null].filter(Boolean).join(' · ') || 'Delivered'}</p></div>
+                    <div className="flex items-center gap-2"><Pill tone="green">Shipped</Pill><Link href="/portal/orders?new=1" className="text-[12px] font-semibold rounded-lg px-3 py-1.5 border border-[#E4E6EE] hover:bg-gray-50" style={{ color: GREEN }}>Order again</Link></div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
 
           {recentShipped.length > 0 && (
             <section className={cardCls}>
