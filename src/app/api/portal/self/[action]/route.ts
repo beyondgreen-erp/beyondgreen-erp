@@ -107,7 +107,7 @@ function ownsPath(acct: PortalAccount, path: string, kind?: string): boolean {
 // Sales orders that belong to this customer (all of them, not only ones flagged for the portal).
 async function customerOrders(customerId: string) {
   const { data } = await admin.from('sales_orders')
-    .select('id, order_number, po_number, order_date, required_ship_date, ship_date, status, client_portal_name, total, carrier, tracking_number, created_at, archived, is_active')
+    .select('id, order_number, po_number, order_date, required_ship_date, ship_date, status, client_portal_name, client_portal_visible, lead_time_days, total, carrier, tracking_number, created_at, archived, is_active')
     .eq('customer_id', customerId).not('archived', 'is', true).not('is_active', 'is', false)
     .order('created_at', { ascending: false }).limit(200)
   return ((data || []) as any[]).filter(o => String(o.status || '').toLowerCase() !== 'draft')
@@ -200,7 +200,10 @@ export async function GET(req: NextRequest, { params }: { params: { action: stri
   if (action === 'orders') {
     const requests = ((await admin.from('portal_order_requests').select('id, request_number, po_number, po_file_name, requested_ship_date, status, lines, notes, decline_reason, sales_order_id, created_at').eq('portal_client_id', acct.id).order('created_at', { ascending: false }).limit(100)).data || []) as any[]
     if (!acct.customer_id) return J({ approved, orders: [], past_shipments: [], invoices: [], requests })
-    const orders = await customerOrders(acct.customer_id)
+    // Only orders staff allowed on the portal ("Allow data transmitting" on the Sales Order).
+    const allOrders = await customerOrders(acct.customer_id)
+    const orders = allOrders.filter(o => o.client_portal_visible === true)
+    const hiddenIds = new Set(allOrders.filter(o => o.client_portal_visible !== true).map(o => o.id))
     const ids = orders.map(o => o.id)
     const linesBy: Record<string, any[]> = {}, shipsBy: Record<string, any[]> = {}, woBy: Record<string, string> = {}
     let invoices: any[] = []
@@ -239,7 +242,7 @@ export async function GET(req: NextRequest, { params }: { params: { action: stri
       for (const w of (wos || []) as any[]) if (w.product_id) woBy[`${w.sales_order_id}|${w.product_id}`] = w.status
       for (const l of (lns || []) as any[]) (linesBy[l.sales_order_id] ||= []).push({ sku: l.sku, description: l.description, quantity: num(l.quantity ?? l.qty), shipped: num(l.quantity_shipped), unit: l.unit_of_measure, unit_price: l.unit_price != null ? Number(l.unit_price) : null, product_id: l.product_id, production_status: l.production_status, stock_item: !!l.stock_item, wo_status: l.product_id ? woBy[`${l.sales_order_id}|${l.product_id}`] || null : null, ...purchaseFor(l) })
       for (const s of (shs || []) as any[]) (shipsBy[s.sales_order_id] ||= []).push({ date: s.ship_date, carrier: s.carrier, tracking: s.tracking_number, status: s.status || s.delivery_status, bol: s.bol_number })
-      invoices = ((inv || []) as any[]).map(i => ({ number: i.invoice_number_display || (i.invoice_number ? String(i.invoice_number) : ''), date: i.invoice_date, due: i.due_date, total: num(i.total_amount), balance: num(i.balance_due), status: i.status, po: i.po_number, sales_order_id: i.sales_order_id }))
+      invoices = ((inv || []) as any[]).filter(i => !i.sales_order_id || !hiddenIds.has(i.sales_order_id)).map(i => ({ number: i.invoice_number_display || (i.invoice_number ? String(i.invoice_number) : ''), date: i.invoice_date, due: i.due_date, total: num(i.total_amount), balance: num(i.balance_due), status: i.status, po: i.po_number, sales_order_id: i.sales_order_id }))
     }
     const mapped = orders.map(o => {
       const st = clientStage('so', o.status)
@@ -247,7 +250,7 @@ export async function GET(req: NextRequest, { params }: { params: { action: stri
       // Order-level summary built from the items, so a split order reads e.g. "1 of 3 items shipped".
       const shippedN = lines.filter(l => l.stage.label === 'Shipped').length
       const summary = lines.length > 1 && shippedN > 0 && shippedN < lines.length ? `${shippedN} of ${lines.length} items shipped` : null
-      return { id: o.id, number: o.order_number, po: o.po_number, name: o.client_portal_name || null, date: o.order_date || o.created_at, ship_by: o.required_ship_date, shipped_on: o.ship_date, stage: st, summary, open: !CLOSED_SO.has(o.status || ''), total: num(o.total), carrier: o.carrier, tracking: o.tracking_number, lines, shipments: shipsBy[o.id] || [] }
+      return { id: o.id, number: o.order_number, po: o.po_number, name: o.client_portal_name || null, date: o.order_date || o.created_at, received: o.order_date || o.created_at, lead_time_days: o.lead_time_days ?? null, ship_by: o.required_ship_date, shipped_on: o.ship_date, stage: st, summary, open: !CLOSED_SO.has(o.status || ''), total: num(o.total), carrier: o.carrier, tracking: o.tracking_number, lines, shipments: shipsBy[o.id] || [] }
     })
     // Older history imported from QuickBooks lives in shipments with only a customer name.
     let past_shipments: any[] = []
