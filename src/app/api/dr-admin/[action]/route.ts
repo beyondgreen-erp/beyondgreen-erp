@@ -8,7 +8,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createSupabaseServerClient } from '@/lib/supabase'
 import {
   db, json, esc, sha, newToken, logEvent, emailShell, sendMail, settings, revokeSessions, setSessionCookie,
-  DR_BUCKET, DR_URL, ndaPdf,
+  DR_BUCKET, DR_URL,
 } from '@/lib/dataroom'
 
 export const dynamic = 'force-dynamic'
@@ -101,16 +101,6 @@ export async function GET(req: NextRequest, { params }: { params: { action: stri
       return new NextResponse(csv, { headers: { 'Content-Type': 'text/csv', 'Content-Disposition': `attachment; filename="data-room-activity-${new Date().toISOString().slice(0, 10)}.csv"`, 'Cache-Control': 'no-store' } })
     }
     return json({ events: data || [] })
-  }
-
-  if (a === 'nda-pdf') {
-    const id = req.nextUrl.searchParams.get('id') || ''
-    if (!UUID.test(id)) return json({ error: 'Not found.' }, 404)
-    const { data: v } = await db().from('dr_viewers').select('*').eq('id', id).maybeSingle()
-    if (!(v as any)?.nda_accepted_at) return json({ error: 'This person has not accepted the NDA yet.' }, 404)
-    const bytes = await ndaPdf(v)
-    await audit(g.email, 'downloaded_signed_nda', {}, req, { viewer_id: id, email: (v as any).email })
-    return new NextResponse(Buffer.from(bytes), { headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="NDA-${String((v as any).email).replace(/[^a-z0-9.@_-]/gi, '')}.pdf"`, 'Cache-Control': 'no-store' } })
   }
 
   if (a === 'file-open') {
