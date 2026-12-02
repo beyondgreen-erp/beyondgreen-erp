@@ -44,6 +44,8 @@ export interface WeeklyInputs {
     production?: string
     forecast?: string
     asks?: string                              // questions for Walmart (one per line)
+    otherTitle?: string                        // optional extra section before the asks
+    other?: string
     packaging?: string
     meeting?: string
     closing?: string

@@ -54,6 +54,17 @@ export function buildEmailHtml(R: Results, S: Settings, I: WeeklyInputs): string
   }
 
   // ---- service ----
+  const extraSection = () => {
+    if (!N.other?.trim()) return
+    B.push(h(N.otherTitle?.trim() || 'Other updates'))
+    const paras = N.other.trim().split(/\n\s*\n/)
+    for (const para of paras) {
+      const lines = para.split('\n').filter(Boolean)
+      if (lines.every(l => /^[-*•]\s+/.test(l))) B.push(ul(lines.map(l => esc(l.replace(/^[-*•]\s*/, '')))))
+      else B.push(notes(para))
+    }
+  }
+  extraSection()
   B.push(h(`Service performance, ${R.reportDate.slice(0, 4)} to date`))
   B.push(p(`Every Walmart purchase order shipped in ${R.reportDate.slice(0, 4)} has shipped complete, with no cuts and no short ships: ${n(R.ytd.shipped)} units across ${n(R.ytd.posShipped)} POs, and ${R.ytd.fullWeeks} consecutive full weeks at 100% fill (WK 1 through WK ${R.ytd.fullWeeks}).${R.ytd.posOpen ? ` ${R.ytd.posOpen} PO${R.ytd.posOpen === 1 ? ' is' : 's are'} open on the pickup side and listed below.` : ''}`))
   if (R.pushbacks.length) {
