@@ -29,6 +29,24 @@ const isUuid = (v: any) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-
 const CLOSED_SO = new Set(['Shipped', 'Closed', 'Cancelled', 'Completed', 'Delivered'])
 const fmtDay = (d: string | null) => d ? new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : ''
 
+// Status of one order line as the client sees it. Shipping beats production, production beats the
+// order-level status; when the line has nothing of its own it follows the order.
+function lineStage(l: any, order: { label: string; tone: any }): { label: string; tone: any; detail?: string } {
+  const ordered = num(l.quantity), shipped = num(l.shipped)
+  const closed = ['Cancelled', 'Completed', 'Delivered'].includes(order.label)
+  if (order.label === 'Cancelled') return order
+  if (ordered > 0 && shipped >= ordered) return { label: order.label === 'Delivered' ? 'Delivered' : 'Shipped', tone: 'green' }
+  if (shipped > 0) return { label: 'Partially Shipped', tone: 'blue', detail: `${shipped.toLocaleString('en-US')} of ${ordered.toLocaleString('en-US')} shipped` }
+  if (closed || ['Shipped', 'Ready to Ship', 'Ready for Pickup', 'On Hold'].includes(order.label)) return order
+  if (l.stock_item) return { label: 'Ready to Ship', tone: 'blue', detail: 'From stock' }
+  const wo = String(l.wo_status || l.production_status || '').toLowerCase()
+  if (wo.includes('qc') || wo.includes('quality')) return { label: 'Quality Check', tone: 'violet' }
+  if (wo.includes('complete')) return { label: 'Produced', tone: 'blue', detail: 'Preparing to ship' }
+  if (wo.includes('progress') || wo.includes('production') || wo.includes('running')) return { label: 'In Production', tone: 'blue' }
+  if (wo.includes('queue') || wo.includes('schedul')) return { label: 'Scheduled for Production', tone: 'blue' }
+  return order
+}
+
 async function nextQuoteNumber(): Promise<string> {
   const year = new Date().getFullYear()
   const { data } = await admin.from('quotations').select('quote_number').ilike('quote_number', `Q-${year}-%`)
@@ -142,21 +160,27 @@ export async function GET(req: NextRequest, { params }: { params: { action: stri
     if (!acct.customer_id) return J({ approved, orders: [], past_shipments: [], invoices: [], requests })
     const orders = await customerOrders(acct.customer_id)
     const ids = orders.map(o => o.id)
-    const linesBy: Record<string, any[]> = {}, shipsBy: Record<string, any[]> = {}
+    const linesBy: Record<string, any[]> = {}, shipsBy: Record<string, any[]> = {}, woBy: Record<string, string> = {}
     let invoices: any[] = []
     if (ids.length) {
-      const [{ data: lns }, { data: shs }, { data: inv }] = await Promise.all([
-        admin.from('sales_order_lines').select('sales_order_id, line_number, sku, description, quantity, qty, quantity_shipped, unit_of_measure, unit_price, product_id').in('sales_order_id', ids).order('line_number', { ascending: true }),
+      const [{ data: lns }, { data: shs }, { data: inv }, { data: wos }] = await Promise.all([
+        admin.from('sales_order_lines').select('sales_order_id, line_number, sku, description, quantity, qty, quantity_shipped, unit_of_measure, unit_price, product_id, production_status, stock_item').in('sales_order_id', ids).order('line_number', { ascending: true }),
         admin.from('shipments').select('sales_order_id, ship_date, carrier, tracking_number, delivery_status, status, bol_number').in('sales_order_id', ids).order('ship_date', { ascending: false }),
         admin.from('invoices').select('sales_order_id, invoice_number_display, invoice_number, invoice_date, due_date, total_amount, balance_due, status, po_number').eq('customer_id', acct.customer_id).not('is_active', 'is', false).order('invoice_date', { ascending: false }).limit(200),
+        admin.from('work_orders').select('sales_order_id, product_id, status').in('sales_order_id', ids).neq('status', 'Cancelled'),
       ])
-      for (const l of (lns || []) as any[]) (linesBy[l.sales_order_id] ||= []).push({ sku: l.sku, description: l.description, quantity: num(l.quantity ?? l.qty), shipped: num(l.quantity_shipped), unit: l.unit_of_measure, unit_price: l.unit_price != null ? Number(l.unit_price) : null, product_id: l.product_id })
+      for (const w of (wos || []) as any[]) if (w.product_id) woBy[`${w.sales_order_id}|${w.product_id}`] = w.status
+      for (const l of (lns || []) as any[]) (linesBy[l.sales_order_id] ||= []).push({ sku: l.sku, description: l.description, quantity: num(l.quantity ?? l.qty), shipped: num(l.quantity_shipped), unit: l.unit_of_measure, unit_price: l.unit_price != null ? Number(l.unit_price) : null, product_id: l.product_id, production_status: l.production_status, stock_item: !!l.stock_item, wo_status: l.product_id ? woBy[`${l.sales_order_id}|${l.product_id}`] || null : null })
       for (const s of (shs || []) as any[]) (shipsBy[s.sales_order_id] ||= []).push({ date: s.ship_date, carrier: s.carrier, tracking: s.tracking_number, status: s.status || s.delivery_status, bol: s.bol_number })
       invoices = ((inv || []) as any[]).map(i => ({ number: i.invoice_number_display || (i.invoice_number ? String(i.invoice_number) : ''), date: i.invoice_date, due: i.due_date, total: num(i.total_amount), balance: num(i.balance_due), status: i.status, po: i.po_number, sales_order_id: i.sales_order_id }))
     }
     const mapped = orders.map(o => {
       const st = clientStage('so', o.status)
-      return { id: o.id, number: o.order_number, po: o.po_number, name: o.client_portal_name || null, date: o.order_date || o.created_at, ship_by: o.required_ship_date, shipped_on: o.ship_date, stage: st, open: !CLOSED_SO.has(o.status || ''), total: num(o.total), carrier: o.carrier, tracking: o.tracking_number, lines: linesBy[o.id] || [], shipments: shipsBy[o.id] || [] }
+      const lines = (linesBy[o.id] || []).map(l => ({ sku: l.sku, description: l.description, quantity: l.quantity, shipped: l.shipped, unit: l.unit, unit_price: l.unit_price, product_id: l.product_id, stage: lineStage(l, st) }))
+      // Order-level summary built from the items, so a split order reads e.g. "1 of 3 items shipped".
+      const shippedN = lines.filter(l => l.stage.label === 'Shipped').length
+      const summary = lines.length > 1 && shippedN > 0 && shippedN < lines.length ? `${shippedN} of ${lines.length} items shipped` : null
+      return { id: o.id, number: o.order_number, po: o.po_number, name: o.client_portal_name || null, date: o.order_date || o.created_at, ship_by: o.required_ship_date, shipped_on: o.ship_date, stage: st, summary, open: !CLOSED_SO.has(o.status || ''), total: num(o.total), carrier: o.carrier, tracking: o.tracking_number, lines, shipments: shipsBy[o.id] || [] }
     })
     // Older history imported from QuickBooks lives in shipments with only a customer name.
     let past_shipments: any[] = []
