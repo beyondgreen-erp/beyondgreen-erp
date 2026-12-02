@@ -5,6 +5,7 @@ export const dynamic = 'force-dynamic'
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createSupabaseBrowserClient } from '@/lib/supabase'
+import { LINE_STATUSES } from '@/lib/lineStatus'
 import { buildCaseLabels, loadBarcodePng, type CaseLabel } from '@/lib/shipping/labels'
 import { needsPartNumber, PART_NUMBER_APPROVERS } from '@/lib/partNumber'
 import { useMultiSelect } from '@/hooks/useMultiSelect'
@@ -623,6 +624,12 @@ function LinesTable({ orderId, onLineUpdated }: { orderId: string; onLineUpdated
     setSplitBusy(false); setSplitLine(null); onLineUpdated()
   }
   async function undoSplit(line: OrderLine) { await applySplit(line, 0) }
+  async function setLineStatus(line: OrderLine, v: string) {
+    const val = v || null
+    setLines(ls => ls.map(l => l.id === line.id ? { ...l, production_status: val } : l))
+    const { error } = await sb.from('sales_order_lines').update({ production_status: val }).eq('id', line.id)
+    if (error) { setLines(ls => ls.map(l => l.id === line.id ? { ...l, production_status: line.production_status } : l)); alert('Could not save the status: ' + error.message) }
+  }
 
   if (loading) return <tr><td colSpan={13} className="px-6 py-4 text-center text-gray-600 text-xs">Loading lines…</td></tr>
   if (lines.length === 0) return <tr><td colSpan={13} className="px-6 py-4 text-center text-gray-600 text-xs">No line items.</td></tr>
@@ -672,9 +679,14 @@ function LinesTable({ orderId, onLineUpdated }: { orderId: string; onLineUpdated
             </td>
             <td className="px-2 py-2.5 text-gray-500 text-xs">{line.packaging ?? '—'}</td>
             <td className="px-2 py-2.5">
-              {line.production_status && (
-                <span className="text-xs px-1.5 py-0.5 rounded bg-[#F5F6FA]/50 text-gray-400 border border-[#E4E6EE] whitespace-nowrap">{line.production_status}</span>
-              )}
+              {/* Line status shown to the client in the portal. Saves on change. */}
+              <select value={line.production_status ?? ''} onChange={e => setLineStatus(line, e.target.value)}
+                title="Status the client sees for this item in the portal. Auto works it out from shipments, work orders and purchase requests."
+                className={`text-xs rounded border px-1.5 py-1 bg-white max-w-[150px] ${line.production_status ? 'border-[#037f4c] text-[#037f4c] font-semibold' : 'border-[#E4E6EE] text-gray-500'}`}>
+                <option value="">Auto</option>
+                {line.production_status && !(LINE_STATUSES as readonly string[]).includes(line.production_status) && <option value={line.production_status}>{line.production_status}</option>}
+                {LINE_STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
+              </select>
             </td>
             <td className="px-2 py-2.5 text-gray-600 text-xs max-w-[160px] truncate">{line.added_details ?? '—'}</td>
             <td className="px-2 py-2.5 w-24">
@@ -1703,8 +1715,13 @@ function EditPanel({
                   </div>
                   {line.sku && <PriceHint sku={line.sku} />}
                   <div className="grid grid-cols-2 gap-2">
-                    <input value={line.production_status} onChange={e => updateLine(line._key, { production_status: e.target.value })}
-                      placeholder="Production Status" className="bg-white border border-[#E4E6EE] text-[#1A1D2E] placeholder-[#9CA3AF] rounded px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-blue-500 transition"/>
+                    <select value={line.production_status} onChange={e => updateLine(line._key, { production_status: e.target.value })}
+                      title="Status the client sees for this item in the portal"
+                      className="bg-white border border-[#E4E6EE] text-[#1A1D2E] rounded px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-blue-500 transition">
+                      <option value="">Item status: Auto</option>
+                      {line.production_status && !(LINE_STATUSES as readonly string[]).includes(line.production_status) && <option value={line.production_status}>{line.production_status}</option>}
+                      {LINE_STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
+                    </select>
                     <input value={line.added_details} onChange={e => updateLine(line._key, { added_details: e.target.value })}
                       placeholder="Details / Specs" className="bg-white border border-[#E4E6EE] text-[#1A1D2E] placeholder-[#9CA3AF] rounded px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-blue-500 transition"/>
                   </div>
