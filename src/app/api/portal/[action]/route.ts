@@ -113,16 +113,17 @@ function accessEmailInner(name: string | null, company: string | null, link: str
     + `<p style="margin:0;font-size:12px;color:#6b7280">Or paste this link into your browser:<br><span style="color:#037f4c">${esc(link)}</span></p>`
 }
 
-function milestoneEmailInner(project: string, prevLabel: string | null, label: string): string {
+function milestoneEmailInner(project: string, prevLabel: string | null, label: string, kind: 'so' | 'quote' = 'so'): string {
   const chip = (t: string, on: boolean) => `<span style="display:inline-block;background:${on ? '#E4F7EE' : '#EEF0F4'};color:${on ? '#037f4c' : '#5A6E8A'};font-size:13px;font-weight:${on ? 600 : 400};padding:5px 12px;border-radius:20px">${esc(t)}</span>`
   const flow = prevLabel && prevLabel !== label
     ? `${chip(prevLabel, false)} <span style="color:#9ca3af">&rarr;</span> ${chip(label, true)}`
     : chip(label, true)
-  return `<p style="margin:0 0 4px;font-size:12px;letter-spacing:.04em;text-transform:uppercase;color:#9ca3af">Project update</p>`
+  return `<p style="margin:0 0 4px;font-size:12px;letter-spacing:.04em;text-transform:uppercase;color:#9ca3af">${kind === 'so' ? 'Order update' : 'Project update'}</p>`
     + `<p style="margin:0 0 14px;font-size:17px;font-weight:700">${esc(project)}</p>`
     + `<div style="margin:0 0 16px">${flow}</div>`
-    + `<p style="margin:0 0 18px;font-size:14px;line-height:1.6">Your project has moved to <strong>${esc(label)}</strong>. You can see the full timeline anytime in your portal.</p>`
-    + `<div style="margin:0"><a href="${PORTAL_URL}/portal" style="display:inline-block;background:#037f4c;color:#ffffff;text-decoration:none;padding:11px 22px;border-radius:6px;font-size:14px;font-weight:600">View progress</a></div>`
+    + `<p style="margin:0 0 12px;font-size:14px;line-height:1.6">Your ${kind === 'so' ? 'order' : 'project'} has moved to <strong>${esc(label)}</strong>.</p>`
+    + `<p style="margin:0 0 18px;font-size:14px;line-height:1.6">We see that you have access to the beyondGREEN client portal, so this update has also been posted there. You can follow the status of each item, the ship by date and your shipments anytime, and message us from the portal if you need another order.</p>`
+    + `<div style="margin:0"><a href="${PORTAL_URL}${kind === 'so' ? '/portal/orders' : '/portal'}" style="display:inline-block;background:#037f4c;color:#ffffff;text-decoration:none;padding:11px 22px;border-radius:6px;font-size:14px;font-weight:600">View on my portal</a></div>`
 }
 
 
@@ -400,8 +401,12 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
       if (!client) { handled.push(r.id); continue }
 
       const project = src.client_portal_name || src.order_number || src.quote_number || src.po_number || (kind === 'so' ? 'Your order' : 'Your quote')
-      const ok = await sendClientEmail(client.email, `Update: ${project} — ${label}`, milestoneEmailInner(project, prev, label))
-      if (ok) { handled.push(r.id); sent++ }
+      const ok = await sendClientEmail(client.email, `Update: ${project} — ${label}`, milestoneEmailInner(project, prev, label, kind))
+      if (ok) {
+        handled.push(r.id); sent++
+        // Customer board log: what we told the customer and when.
+        await admin.rpc('portal_log_customer', { p_customer: src.customer_id, p_subject: `Portal update emailed: ${project} → ${label}`, p_content: `Status email sent to ${client.email}: ${project} moved to ${label}. The email told them the update is also on their portal.`, p_contact: client.email }).then(() => {}, () => {})
+      }
       // on failure, leave un-emailed to retry next run
     }
 
