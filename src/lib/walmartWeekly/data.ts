@@ -77,7 +77,7 @@ export async function loadPos(sb: SupabaseClient, fromDate: string, reportDate: 
     const shipDate = (shipped && o.bol_date) ? o.bol_date : (h?.ship_date && h.ship_date <= reportDate ? h.ship_date : null)
     const loadRaw = (o.load_number || h?.load_number || '') as string
     const rerouting = /cancel/i.test(loadRaw)
-    const load = rerouting ? loadRaw.replace(/\s*cancell?ed.*$/i, '').trim() : (/pending|not assigned|^$/i.test(loadRaw) ? null : loadRaw.trim())
+    const load = rerouting ? loadRaw.replace(/\s*cancell?ed.*$/i, '').trim() : (/pending|not assigned|in routing|^$/i.test(loadRaw) ? null : loadRaw.trim())
     const units = Object.values(srp).reduce((a, b) => a + b, 0) * 6
     const wk = fiscalWeek(o.order_date)
     out.set(po, {
@@ -96,7 +96,7 @@ export async function loadPos(sb: SupabaseClient, fromDate: string, reportDate: 
     const units = Object.values(srp).reduce((a, b) => a + b, 0) * 6
     const shipped = !!(h.ship_date && h.ship_date <= reportDate)
     const wk = fiscalWeek(h.order_date)
-    out.set(po, { po, orderDate: h.order_date, wkOrdered: wk.abs, fy: wk.fy, shipDate: shipped ? h.ship_date : null, shipped, pickupDate: !shipped ? h.ship_date : null, mabd: h.mabd || null, load: h.load_number && !/not assigned/i.test(h.load_number) ? h.load_number : null, comment: h.comment || null, status: shipped ? 'Shipped' : (h.ship_date ? 'Scheduled' : 'Not scheduled'), pallets: null, srp, units, unitsShipped: shipped ? units : 0, source: 'history' })
+    out.set(po, { po, orderDate: h.order_date, wkOrdered: wk.abs, fy: wk.fy, shipDate: shipped ? h.ship_date : null, shipped, pickupDate: !shipped ? h.ship_date : null, mabd: h.mabd || null, load: h.load_number && !/not assigned|in routing|pending/i.test(h.load_number) ? h.load_number : null, comment: h.comment || null, status: shipped ? 'Shipped' : (h.ship_date ? 'Scheduled' : 'Not scheduled'), pallets: null, srp, units, unitsShipped: shipped ? units : 0, source: 'history' })
   }
   return Array.from(out.values()).sort((a, b) => a.orderDate.localeCompare(b.orderDate) || a.po.localeCompare(b.po))
 }
