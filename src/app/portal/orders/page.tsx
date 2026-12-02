@@ -25,16 +25,16 @@ function OrderCard({ o, onReorder }: { o: any; onReorder: (o: any) => void }) {
       <summary className="flex items-center gap-3 px-4 py-3 cursor-pointer hover:bg-[#FAFBFD]">
         <div className="min-w-0 flex-1">
           <p className="font-bold text-sm" style={{ color: INK }}>SO {o.number}{o.po ? <span className="text-gray-500 font-medium"> · PO {o.po}</span> : null}</p>
-          <p className="text-xs text-gray-500 mt-0.5">Ordered {fmtDate(o.date)}{o.ship_by ? ` · ship by ${fmtDate(o.ship_by)}` : ''}{o.shipped_on ? ` · shipped ${fmtDate(o.shipped_on)}` : ''}</p>
+          <p className="text-xs text-gray-500 mt-0.5">Ordered {fmtDate(o.date)}{o.ship_by ? ` · ship by ${fmtDate(o.ship_by)}` : ''}{o.shipped_on ? ` · shipped ${fmtDate(o.shipped_on)}` : ''}{o.lines.length > 1 ? ` · ${o.lines.length} items` : ''}{o.summary ? <span className="font-semibold text-[#1D4ED8]"> · {o.summary}</span> : null}</p>
         </div>
         <Pill tone={o.stage?.tone}>{o.stage?.label}</Pill>
       </summary>
       <div className="px-4 pb-4 pt-1 border-t border-[#F1F3F9] space-y-3">
         {o.lines.length > 0 && (
-          <div className="overflow-x-auto"><table className="w-full text-xs min-w-[460px]">
-            <thead><tr className="text-gray-400 text-[10px] uppercase"><th className="text-left py-1.5">Item</th><th className="text-right py-1.5">Ordered</th><th className="text-right py-1.5">Shipped</th><th className="text-right py-1.5">Price</th></tr></thead>
+          <div className="overflow-x-auto"><table className="w-full text-xs min-w-[560px]">
+            <thead><tr className="text-gray-400 text-[10px] uppercase"><th className="text-left py-1.5">Item</th><th className="text-right py-1.5">Ordered</th><th className="text-right py-1.5">Shipped</th><th className="text-right py-1.5">Price</th><th className="text-right py-1.5 pl-3">Status</th></tr></thead>
             <tbody>{o.lines.map((l: any, i: number) => (
-              <tr key={i} className="border-t border-[#F3F4F8]"><td className="py-1.5 pr-2"><span className="font-semibold text-gray-700">{l.sku}</span> {l.description}</td><td className="text-right">{qty(l.quantity)} {l.unit || ''}</td><td className="text-right">{qty(l.shipped)}</td><td className="text-right">{l.unit_price != null ? money(l.unit_price) : ''}</td></tr>
+              <tr key={i} className="border-t border-[#F3F4F8]"><td className="py-1.5 pr-2"><span className="font-semibold text-gray-700">{l.sku}</span> {l.description}</td><td className="text-right">{qty(l.quantity)} {l.unit || ''}</td><td className="text-right">{qty(l.shipped)}</td><td className="text-right">{l.unit_price != null ? money(l.unit_price) : ''}</td><td className="text-right pl-3 whitespace-nowrap">{l.stage ? <span className="inline-flex flex-col items-end gap-0.5"><Pill tone={l.stage.tone}>{l.stage.label}</Pill>{l.stage.detail ? <span className="text-[10px] text-gray-400">{l.stage.detail}</span> : null}</span> : null}</td></tr>
             ))}</tbody>
           </table></div>
         )}
