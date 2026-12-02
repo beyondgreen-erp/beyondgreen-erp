@@ -25,11 +25,16 @@ function OrderCard({ o, onReorder }: { o: any; onReorder: (o: any) => void }) {
       <summary className="flex items-center gap-3 px-4 py-3 cursor-pointer hover:bg-[#FAFBFD]">
         <div className="min-w-0 flex-1">
           <p className="font-bold text-sm" style={{ color: INK }}>SO {o.number}{o.po ? <span className="text-gray-500 font-medium"> · PO {o.po}</span> : null}</p>
-          <p className="text-xs text-gray-500 mt-0.5">Ordered {fmtDate(o.date)}{o.ship_by ? ` · ship by ${fmtDate(o.ship_by)}` : ''}{o.shipped_on ? ` · shipped ${fmtDate(o.shipped_on)}` : ''}{o.lines.length > 1 ? ` · ${o.lines.length} items` : ''}{o.summary ? <span className="font-semibold text-[#1D4ED8]"> · {o.summary}</span> : null}</p>
+          <p className="text-xs text-gray-500 mt-0.5">Received {fmtDate(o.received || o.date)}{o.lead_time_days ? ` · lead time ${o.lead_time_days} days` : ''}{o.ship_by ? ` · ship by ${fmtDate(o.ship_by)}` : ''}{o.shipped_on ? ` · shipped ${fmtDate(o.shipped_on)}` : ''}{o.lines.length > 1 ? ` · ${o.lines.length} items` : ''}{o.summary ? <span className="font-semibold text-[#1D4ED8]"> · {o.summary}</span> : null}</p>
         </div>
         <Pill tone={o.stage?.tone}>{o.stage?.label}</Pill>
       </summary>
       <div className="px-4 pb-4 pt-1 border-t border-[#F1F3F9] space-y-3">
+        <div className="grid grid-cols-3 gap-2 pt-2">
+          {([['Order received', fmtDate(o.received || o.date)], ['Lead time', o.lead_time_days ? `${o.lead_time_days} days` : 'To be confirmed'], ['Ship by', o.ship_by ? fmtDate(o.ship_by) : 'To be confirmed']] as [string, string][]).map(([k, v]) => (
+            <div key={k} className="rounded-lg bg-[#F7F8FB] px-3 py-2"><p className="text-[10px] uppercase font-semibold text-gray-400">{k}</p><p className="text-sm font-bold" style={{ color: INK }}>{v}</p></div>
+          ))}
+        </div>
         {o.lines.length > 0 && (
           <div className="overflow-x-auto"><table className="w-full text-xs min-w-[560px]">
             <thead><tr className="text-gray-400 text-[10px] uppercase"><th className="text-left py-1.5">Item</th><th className="text-right py-1.5">Ordered</th><th className="text-right py-1.5">Shipped</th><th className="text-right py-1.5">Price</th><th className="text-right py-1.5 pl-3">Status</th></tr></thead>
@@ -47,7 +52,10 @@ function OrderCard({ o, onReorder }: { o: any; onReorder: (o: any) => void }) {
         {!o.shipments.length && o.tracking && <p className="text-xs">Tracking: {o.carrier || ''} <Tracking carrier={o.carrier} num={o.tracking} /></p>}
         <div className="flex flex-wrap items-center gap-2 justify-between">
           {o.total ? <span className="text-sm font-bold" style={{ color: INK }}>Total {money(o.total)}</span> : <span />}
-          {o.lines.length > 0 && <button onClick={() => onReorder(o)} className={btnGhostCls}>Reorder these items</button>}
+          <span className="flex flex-wrap gap-2">
+            <button onClick={() => window.dispatchEvent(new Event('portal:message'))} className={btnGhostCls}>Ask about this order</button>
+            {o.lines.length > 0 && <button onClick={() => onReorder(o)} className={btnGhostCls}>Reorder these items</button>}
+          </span>
         </div>
       </div>
     </details>
@@ -211,7 +219,14 @@ function OrdersBody() {
           ? <NewOrder catalog={catalog} prefill={ordering} onCancel={() => setOrdering(null)} onDone={n => { setOrdering(null); setToast(`Order ${n} received. We will confirm it within one business day.`); setTab('web'); load() }} />
           : <Empty>Ordering unlocks once your account is approved. Finish your onboarding packet under Account, or send us your PO in a message and we will enter it for you.</Empty>
       ) : (
-        <div className="flex justify-end -mt-2"><button onClick={() => setOrdering([])} className={btnCls} style={{ background: GREEN }}>+ New order / upload PO</button></div>
+        <div className="rounded-xl border-2 border-[#037f4c] bg-[#E9F5EE] px-4 py-3 flex flex-wrap items-center gap-3">
+          <div className="min-w-0 flex-1">
+            <p className="font-bold text-sm" style={{ color: INK }}>Need another order or have a question?</p>
+            <p className="text-xs text-gray-600">Place it here, with or without a PO, or send us a message. No email needed. We reply within one business day.</p>
+          </div>
+          <button onClick={() => window.dispatchEvent(new Event('portal:message'))} className={btnGhostCls}>Message us</button>
+          <button onClick={() => setOrdering([])} className={btnCls} style={{ background: GREEN }}>+ New order / upload PO</button>
+        </div>
       )}
 
       <div className="flex gap-2 overflow-x-auto">
