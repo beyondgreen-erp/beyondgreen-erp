@@ -51,7 +51,7 @@ function ExampleTag() { return <span className="text-[10px] font-bold uppercase 
 function ProspectOverview({ quotes }: { quotes: any[] }) {
   const open = quotes.filter(q => q.can_accept)
   const steps = [
-    { t: 'Review your quote', d: 'Pricing, quantities and terms, all in one place.', done: quotes.length > 0 },
+    { t: quotes.length ? 'Review your quote' : 'Request your first quote', d: quotes.length ? 'Pricing, quantities and terms, all in one place.' : 'Pick a product and tell us the quantity you need.', done: quotes.length > 0, href: quotes.length ? undefined : '/portal/products' },
     { t: 'Accept it online', d: 'One click, with your PO number if you have one.', done: quotes.some(q => ['Accepted', 'Converted'].includes(q.status)) },
     { t: 'Complete your company profile', d: 'Billing, shipping and tax details for your account.', href: '/portal/account' },
     { t: 'Browse the product catalog', d: 'See everything we make and request a quote on any item.', href: '/portal/products' },
@@ -62,10 +62,12 @@ function ProspectOverview({ quotes }: { quotes: any[] }) {
     <div className="space-y-6">
       <section className="rounded-2xl p-6 text-white shadow-sm" style={{ background: 'linear-gradient(120deg,#06512f,#0b8a4f 60%,#5fb84a)' }}>
         <p className="text-[11px] font-bold uppercase tracking-[.14em] text-white/70">Welcome to beyondGREEN</p>
-        <h2 className="text-2xl font-extrabold mt-1">Your quote is ready for review</h2>
-        <p className="text-sm text-white/85 mt-1 max-w-2xl">Everything about your project lives here: your quote today, and live order tracking, impact reports and easy reordering once you place your first order.</p>
+        <h2 className="text-2xl font-extrabold mt-1">{open.length ? (open.length > 1 ? `You have ${open.length} quotes ready for review` : 'Your quote is ready for review') : quotes.length ? 'Your quotes are in one place' : 'Your account is ready'}</h2>
+        <p className="text-sm text-white/85 mt-1 max-w-2xl">{quotes.length ? 'Everything about your project lives here: your quotes today, and live order tracking, impact reports and easy reordering once you place your first order.' : 'Browse our products and request a quote, or tell us about a custom project. Your quotes, orders, tracking and impact reports will all live here.'}</p>
         <div className="flex flex-wrap gap-2 mt-4">
-          <Link href="/portal/quotes" className="inline-flex items-center rounded-lg px-4 py-2 text-sm font-bold bg-white" style={{ color: '#06512f' }}>{open.length ? 'Review and accept your quote →' : 'View your quotes →'}</Link>
+          {quotes.length
+            ? <Link href="/portal/quotes" className="inline-flex items-center rounded-lg px-4 py-2 text-sm font-bold bg-white" style={{ color: '#06512f' }}>{open.length ? (open.length > 1 ? 'Review your quotes →' : 'Review and accept your quote →') : 'View your quotes →'}</Link>
+            : <Link href="/portal/products" className="inline-flex items-center rounded-lg px-4 py-2 text-sm font-bold bg-white" style={{ color: '#06512f' }}>Browse products and request a quote →</Link>}
           <Link href="/portal/book" className="inline-flex items-center rounded-lg px-4 py-2 text-sm font-semibold border border-white/40 text-white hover:bg-white/10">Book a call with us</Link>
         </div>
       </section>
@@ -77,7 +79,7 @@ function ProspectOverview({ quotes }: { quotes: any[] }) {
               <h2 className="font-semibold text-[15px]" style={{ color: INK }}>Your quotes</h2>
               <Link href="/portal/quotes" className="text-[13px] font-semibold" style={{ color: GREEN }}>Open quotes</Link>
             </div>
-            {quotes.length === 0 ? <p className="px-5 py-6 text-[13px] text-gray-500">Your quote will appear here as soon as it is sent.</p> : (
+            {quotes.length === 0 ? <p className="px-5 py-6 text-[13px] text-gray-500">No quotes yet. Request one from the <Link href="/portal/products" className="font-semibold" style={{ color: GREEN }}>Products</Link> page and it will appear here.</p> : (
               <div className="divide-y divide-[#F1F3F6]">
                 {quotes.slice(0, 6).map(q => (
                   <Link key={q.id} href="/portal/quotes" className="px-5 py-3.5 flex items-center justify-between gap-3 hover:bg-[#FAFBFC]">
