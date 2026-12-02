@@ -27,14 +27,27 @@ export async function GET(req: NextRequest) {
     const j = await r.json()
     return { items: (j.value || []) as any[] }
   }
+  const brief = sp.get('brief') === '1'
+  const since = sp.get('since') || ''
+  const maxChars = Math.min(20000, Math.max(200, Number(sp.get('max') || 2500)))
+  // Own text of a message: everything before the first quoted header or separator, minus the signature block.
+  const own = (s: string) => {
+    let b = (s || '').replace(/\r/g, '')
+    const cut = b.search(/\n(From|Sent|Date|On) [^\n]*\n|\n_{8,}|\n-{5,} ?Original Message/)
+    if (cut > 0) b = b.slice(0, cut)
+    b = b.replace(/\[beyondGREEN\][\s\S]*$/, '').replace(/beyondGREEN biotech \| beyondGREEN Professional[\s\S]*$/, '')
+    return b.replace(/\n{2,}/g, '\n').trim()
+  }
   const [sent, inbox] = await Promise.all([get('sentitems'), get('inbox')])
   const shape = (m: any, box: string) => ({
     box, id: m.id, subject: m.subject, from: m.from?.emailAddress?.address || null,
     to: (m.toRecipients || []).map((r: any) => r.emailAddress?.address), cc: (m.ccRecipients || []).map((r: any) => r.emailAddress?.address),
-    sent: m.sentDateTime, hasAttachments: !!m.hasAttachments, webLink: m.webLink,
-    preview: m.bodyPreview, body: full ? (m.body?.content || null) : undefined,
+    sent: m.sentDateTime, hasAttachments: !!m.hasAttachments, webLink: brief ? undefined : m.webLink,
+    preview: brief ? undefined : m.bodyPreview,
+    body: full ? (brief ? own(m.body?.content || '').slice(0, maxChars) : (m.body?.content || null)) : undefined,
   })
   const items = [...sent.items.map(m => shape(m, 'sent')), ...inbox.items.map(m => shape(m, 'inbox'))]
+    .filter(m => !since || String(m.sent) >= since)
     .sort((a, b) => String(b.sent).localeCompare(String(a.sent)))
   return NextResponse.json({ q, errors: [sent.error, inbox.error].filter(Boolean), items })
 }
