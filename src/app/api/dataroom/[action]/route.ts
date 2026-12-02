@@ -8,11 +8,13 @@
  */
 import { NextRequest, NextResponse } from 'next/server'
 import QRCode from 'qrcode'
-import { PDFDocument, StandardFonts, degrees, rgb } from 'pdf-lib'
+import { PDFDocument, degrees, rgb } from 'pdf-lib'
+import { letterheadKit, drawLetterhead, wrap, LH } from '@/lib/letterhead'
+import { LETTERHEAD_LOGO_JPG } from '@/lib/letterheadLogo'
 import {
   db, json, ipOf, esc, sha, hmac, newToken, sixDigits, safeEq, encrypt, decrypt, newTotpSecret, checkTotp, otpauthUrl,
   logEvent, emailShell, sendMail, settings, loadSession, setSessionCookie, failAttempt, viewerBlocked, allowedFolderIds,
-  DR_BUCKET, CODE_MIN, MAX_HOURS, ALERT_TO, type Viewer,
+  DR_BUCKET, CODE_MIN, MAX_HOURS, ALERT_TO, ndaPdf, type Viewer,
 } from '@/lib/dataroom'
 
 export const dynamic = 'force-dynamic'
@@ -38,35 +40,68 @@ async function issueCode(v: Viewer, req: NextRequest) {
   return sendMail([v.email], `${code} is your beyondGREEN data room code`, html)
 }
 
-// Watermark every page: a diagonal mark plus a footer naming the viewer, time and IP.
-async function watermark(bytes: Uint8Array, v: Viewer, ip: string | null) {
-  const pdf = await PDFDocument.load(bytes, { ignoreEncryption: true })
-  const font = await pdf.embedFont(StandardFonts.HelveticaBold)
-  const small = await pdf.embedFont(StandardFonts.Helvetica)
+// Every copy: a cover page on the beyondGREEN letterhead naming who it was made for, then the
+// original pages with a diagonal mark and a footer naming the viewer, time and IP.
+async function watermark(bytes: Uint8Array, v: Viewer, ip: string | null, fileName: string) {
+  const src = await PDFDocument.load(bytes, { ignoreEncryption: true })
+  const pdf = await PDFDocument.create()
+  const k = await letterheadKit(pdf)
   const when = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC'
+
+  // Cover page
+  const cover = pdf.addPage([612, 792])
+  let y = drawLetterhead(cover, k, `Confidential. Prepared for ${v.email} on ${when}.`)
+  const line = (t: string, size = 10, bold = false, color = LH.ink, gap = 6) => {
+    for (const l of wrap(t, bold ? k.bold : k.reg, size, 504)) { cover.drawText(l, { x: 54, y: y - size, size, font: bold ? k.bold : k.reg, color }); y -= size * 1.45 }
+    y -= gap
+  }
+  line('CONFIDENTIAL', 9, true, LH.green, 2)
+  line(fileName.replace(/\.pdf$/i, ''), 18, true, LH.ink, 18)
+  const rows: [string, string][] = [
+    ['Prepared for', v.name || v.email], ['Company', v.company || '-'], ['Email', v.email],
+    ['Copy made', when], ['IP address', ip || 'unknown'],
+  ]
+  for (const [a, b] of rows) {
+    cover.drawText(a, { x: 54, y: y - 10, size: 9, font: k.bold, color: LH.gray })
+    cover.drawText(b, { x: 170, y: y - 10, size: 10, font: k.reg, color: LH.ink })
+    y -= 18
+  }
+  y -= 14
+  cover.drawLine({ start: { x: 54, y }, end: { x: 558, y }, thickness: 0.5, color: LH.rule }); y -= 18
+  line('This document was provided through the beyondGREEN biotech, Inc. secure data room under the confidentiality terms you accepted. It is confidential and for your use only in evaluating an investment in, or financing for, beyondGREEN.', 9.5, false, LH.ink, 8)
+  line('This copy is marked to you. Do not copy, forward or share it. Every view and download is recorded. If you received this document in error, please delete it and notify beyondGREEN.', 9.5, false, LH.gray, 0)
+
+  // Original pages, marked
+  const pages = await pdf.copyPages(src, src.getPageIndices())
   const big = `CONFIDENTIAL - ${v.email}`
-  const foot = `Confidential. Provided by beyondGREEN to ${v.name || v.email}${v.company ? ' (' + v.company + ')' : ''}, ${v.email}, ${when}${ip ? ', IP ' + ip : ''}. Do not copy or share.`
-  for (const page of pdf.getPages()) {
+  const foot = `${LH.name}  |  Confidential. Prepared for ${v.name || v.email}${v.company ? ' (' + v.company + ')' : ''}, ${v.email}, ${when}${ip ? ', IP ' + ip : ''}. Do not copy or share.`
+  for (const page of pages) {
+    pdf.addPage(page)
     const { width, height } = page.getSize()
     const size = Math.max(14, Math.min(34, width / 22))
-    const tw = font.widthOfTextAtSize(big, size)
+    const tw = k.bold.widthOfTextAtSize(big, size)
     const ang = Math.atan2(height, width)
     page.drawText(big, {
       x: width / 2 - (tw / 2) * Math.cos(ang), y: height / 2 - (tw / 2) * Math.sin(ang),
-      size, font, color: rgb(0.75, 0.1, 0.1), opacity: 0.13, rotate: degrees((ang * 180) / Math.PI),
+      size, font: k.bold, color: rgb(0.75, 0.1, 0.1), opacity: 0.13, rotate: degrees((ang * 180) / Math.PI),
     })
     const fs = 6.5
     let text = foot
-    while (small.widthOfTextAtSize(text, fs) > width - 24 && text.length > 20) text = text.slice(0, -2)
-    page.drawText(text, { x: 12, y: 8, size: fs, font: small, color: rgb(0.45, 0.45, 0.45), opacity: 0.9 })
+    while (k.reg.widthOfTextAtSize(text, fs) > width - 24 && text.length > 20) text = text.slice(0, -2)
+    page.drawText(text, { x: 12, y: 8, size: fs, font: k.reg, color: rgb(0.42, 0.45, 0.5), opacity: 0.95 })
   }
-  pdf.setTitle(`Confidential - ${v.email}`)
+  pdf.setTitle(`${fileName} (Confidential - ${v.email})`)
+  pdf.setAuthor('beyondGREEN biotech, Inc.')
   pdf.setSubject(`beyondGREEN data room copy for ${v.email} at ${when}`)
   return pdf.save()
 }
 
 export async function GET(req: NextRequest, { params }: { params: { action: string } }) {
   const a = params.action
+  if (a === 'logo') {
+    // Letterhead logo for the sign-in page and emails (kept in code so no binary asset is needed).
+    return new NextResponse(Buffer.from(LETTERHEAD_LOGO_JPG, 'base64'), { headers: { 'Content-Type': 'image/jpeg', 'Cache-Control': 'public, max-age=86400' } })
+  }
   const sess = await loadSession(req)
 
   if (a === 'me') {
@@ -103,6 +138,15 @@ export async function GET(req: NextRequest, { params }: { params: { action: stri
     return json({ room_name: st.room_name, folders: fol, files: fil })
   }
 
+  if (a === 'nda-pdf') {
+    const { data: full } = await db().from('dr_viewers').select('*').eq('id', v.id).maybeSingle()
+    const f = full as any
+    if (!f?.nda_accepted_at) return json({ error: 'No signed NDA yet.' }, 404)
+    const bytes = await ndaPdf(f)
+    await logEvent({ viewer_id: v.id, email: v.email, event: 'nda_downloaded', actor }, req)
+    return new NextResponse(Buffer.from(bytes), { headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': 'inline; filename="beyondGREEN-NDA-signed.pdf"', 'Cache-Control': 'no-store' } })
+  }
+
   if (a === 'file') {
     const id = req.nextUrl.searchParams.get('id') || ''
     const mode = req.nextUrl.searchParams.get('mode') === 'download' ? 'download' : 'view'
@@ -128,7 +172,7 @@ export async function GET(req: NextRequest, { params }: { params: { action: stri
       const { data: blob, error } = await store.download(ff.storage_path)
       if (error || !blob) return json({ error: 'Could not open the file. Please try again.' }, 500)
       let out: Uint8Array
-      try { out = await watermark(new Uint8Array(await blob.arrayBuffer()), v, ipOf(req)) } catch { return json({ error: 'Could not prepare this PDF. Please contact beyondGREEN.' }, 500) }
+      try { out = await watermark(new Uint8Array(await blob.arrayBuffer()), v, ipOf(req), ff.name) } catch { return json({ error: 'Could not prepare this PDF. Please contact beyondGREEN.' }, 500) }
       // Personal copy in a temp folder; reached only through a 60-second link.
       path = `_wm/${sha(s.id + ff.id + Date.now()).slice(0, 32)}.pdf`
       const up = await store.upload(path, out, { contentType: 'application/pdf', upsert: true })
@@ -248,7 +292,7 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
     const name = String(body.full_name || '').trim().slice(0, 120)
     if (body.agree !== true || name.length < 3) return json({ error: 'Type your full name and check the box to accept.' }, 400)
     const st = await settings()
-    await db().from('dr_viewers').update({ nda_accepted_at: new Date().toISOString(), nda_ip: ipOf(req), nda_version: st.nda_version, nda_name: name }).eq('id', v.id)
+    await db().from('dr_viewers').update({ nda_accepted_at: new Date().toISOString(), nda_ip: ipOf(req), nda_version: st.nda_version, nda_name: name, nda_text_snapshot: st.nda_text }).eq('id', v.id)
     await logEvent({ viewer_id: v.id, email: v.email, event: 'nda_accepted', details: { version: st.nda_version, typed_name: name, text_sha256: sha(st.nda_text) } }, req)
     return json({ ok: true })
   }
