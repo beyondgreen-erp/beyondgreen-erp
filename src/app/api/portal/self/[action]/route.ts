@@ -31,6 +31,29 @@ const fmtDay = (d: string | null) => d ? new Date(d).toLocaleDateString('en-US',
 
 // Status of one order line as the client sees it. Shipping beats production, production beats the
 // order-level status; when the line has nothing of its own it follows the order.
+type Buy = { rank: number; eta: string | null }
+// Purchasing board status -> how far along the purchase is (0 sourcing .. 4 received).
+function buyRank(status: string | null): number {
+  const s = String(status || '').toLowerCase()
+  if (s.includes('partial')) return 3
+  if (s.includes('received')) return 4
+  if (s.includes('transit') || s.includes('shipped') || s.includes('merged')) return 2
+  if (s.includes('placed') || s.includes('making') || s.includes('ordered')) return 1
+  return 0
+}
+// Several requests for one line: the slowest one sets the stage, the latest open date is the ETA.
+function rollBuy(rs: any[]): Buy | null {
+  if (!rs.length) return null
+  const rank = Math.min(...rs.map(r => buyRank(r.status)))
+  const etas = rs.filter(r => buyRank(r.status) < 4 && r.estimated_dock_date).map(r => String(r.estimated_dock_date).slice(0, 10)).sort()
+  // Nothing to promise while any piece is still unordered.
+  return { rank, eta: rank > 0 && etas.length ? etas[etas.length - 1] : null }
+}
+function etaDay(d: string): string {
+  const t = new Date(d + 'T12:00:00Z')
+  return isNaN(t.getTime()) ? d : t.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
+}
+
 function lineStage(l: any, order: { label: string; tone: any }): { label: string; tone: any; detail?: string } {
   const ordered = num(l.quantity), shipped = num(l.shipped)
   const closed = ['Cancelled', 'Completed', 'Delivered'].includes(order.label)
@@ -40,6 +63,21 @@ function lineStage(l: any, order: { label: string; tone: any }): { label: string
   if (closed || ['Shipped', 'Ready to Ship', 'Ready for Pickup', 'On Hold'].includes(order.label)) return order
   if (l.stock_item) return { label: 'Ready to Ship', tone: 'blue', detail: 'From stock' }
   const wo = String(l.wo_status || l.production_status || '').toLowerCase()
+  const woStarted = /qc|quality|complete|progress|production|running/.test(wo)
+  // Bought-in item (print plate, packaging, resale goods): show where the purchase is.
+  if (l.buy) {
+    const b = l.buy as Buy
+    if (b.rank >= 4) return { label: 'Received', tone: 'blue', detail: 'In our warehouse, preparing to ship' }
+    if (b.rank === 3) return { label: 'Partially Received', tone: 'blue', detail: b.eta ? `Balance expected ${etaDay(b.eta)}` : undefined }
+    if (b.rank === 2) return { label: 'In Transit to Us', tone: 'blue', detail: b.eta ? `Expected ${etaDay(b.eta)}` : undefined }
+    if (b.rank === 1) return { label: 'On Order', tone: 'blue', detail: b.eta ? `Expected ${etaDay(b.eta)}` : 'Ordered, date to be confirmed' }
+    return { label: 'Sourcing', tone: 'amber', detail: 'Being ordered' }
+  }
+  // Made in-house but its materials are still on order: say so before production starts.
+  if (l.mats && (l.mats as Buy).rank < 4 && !woStarted) {
+    const m = l.mats as Buy
+    return { label: 'Waiting on Materials', tone: 'amber', detail: m.eta ? `Materials expected ${etaDay(m.eta)}` : m.rank === 0 ? 'Materials being ordered' : 'Materials on order' }
+  }
   if (wo.includes('qc') || wo.includes('quality')) return { label: 'Quality Check', tone: 'violet' }
   if (wo.includes('complete')) return { label: 'Produced', tone: 'blue', detail: 'Preparing to ship' }
   if (wo.includes('progress') || wo.includes('production') || wo.includes('running')) return { label: 'In Production', tone: 'blue' }
@@ -163,14 +201,39 @@ export async function GET(req: NextRequest, { params }: { params: { action: stri
     const linesBy: Record<string, any[]> = {}, shipsBy: Record<string, any[]> = {}, woBy: Record<string, string> = {}
     let invoices: any[] = []
     if (ids.length) {
-      const [{ data: lns }, { data: shs }, { data: inv }, { data: wos }] = await Promise.all([
+      const [{ data: lns }, { data: shs }, { data: inv }, { data: wos }, { data: prs }] = await Promise.all([
         admin.from('sales_order_lines').select('sales_order_id, line_number, sku, description, quantity, qty, quantity_shipped, unit_of_measure, unit_price, product_id, production_status, stock_item').in('sales_order_id', ids).order('line_number', { ascending: true }),
         admin.from('shipments').select('sales_order_id, ship_date, carrier, tracking_number, delivery_status, status, bol_number').in('sales_order_id', ids).order('ship_date', { ascending: false }),
         admin.from('invoices').select('sales_order_id, invoice_number_display, invoice_number, invoice_date, due_date, total_amount, balance_due, status, po_number').eq('customer_id', acct.customer_id).not('is_active', 'is', false).order('invoice_date', { ascending: false }).limit(200),
         admin.from('work_orders').select('sales_order_id, product_id, status').in('sales_order_id', ids).neq('status', 'Cancelled'),
+        admin.from('purchasing_requests').select('source_sales_order_id, order_ref, supplier_pn, name, custom_name, status, estimated_dock_date').or(`source_sales_order_id.in.(${ids.join(',')}),order_ref.in.(${orders.map(o => o.order_number).filter((n: any) => n && /^[A-Za-z0-9-]+$/.test(String(n))).map((n: any) => `"${n}"`).join(',') || '"-"'})`).not('is_active', 'is', false).not('status', 'in', '("PO Canceled","Cancelled")'),
       ])
+      const idByNumber: Record<string, string> = {}
+      for (const o of orders) if (o.order_number) idByNumber[String(o.order_number)] = o.id
+      // Purchases raised for each order, keyed by the SKU they buy (supplier_pn, else the "SKU — name" prefix).
+      const prBy: Record<string, any[]> = {}
+      for (const r of (prs || []) as any[]) {
+        // Linked by the autopilot (source order) or typed by purchasing (Order # field).
+        const oid = r.source_sales_order_id || idByNumber[String(r.order_ref || '').trim()]
+        const k = String(r.supplier_pn || String(r.name || '').split(' — ')[0] || '').trim().toUpperCase()
+        if (oid && k) (prBy[`${oid}|${k}`] ||= []).push(r)
+      }
+      // Bill of materials for the line SKUs, so a made item can see whether its materials are in.
+      const skus = Array.from(new Set(((lns || []) as any[]).map(l => String(l.sku || '').trim().toUpperCase()).filter(Boolean)))
+      const bomBy: Record<string, string[]> = {}
+      if (skus.length && Object.keys(prBy).length) {
+        const { data: bom } = await admin.from('product_bom').select('finished_good_sku, component_sku').in('finished_good_sku', skus)
+        for (const b of (bom || []) as any[]) (bomBy[String(b.finished_good_sku).trim().toUpperCase()] ||= []).push(String(b.component_sku || '').trim().toUpperCase())
+      }
+      const purchaseFor = (l: any) => {
+        const sku = String(l.sku || '').trim().toUpperCase()
+        const comps = bomBy[sku] || []
+        const own = prBy[`${l.sales_order_id}|${sku}`] || []
+        const mats = comps.flatMap(c => prBy[`${l.sales_order_id}|${c}`] || [])
+        return { buy: comps.length ? null : rollBuy(own), mats: rollBuy(mats) }
+      }
       for (const w of (wos || []) as any[]) if (w.product_id) woBy[`${w.sales_order_id}|${w.product_id}`] = w.status
-      for (const l of (lns || []) as any[]) (linesBy[l.sales_order_id] ||= []).push({ sku: l.sku, description: l.description, quantity: num(l.quantity ?? l.qty), shipped: num(l.quantity_shipped), unit: l.unit_of_measure, unit_price: l.unit_price != null ? Number(l.unit_price) : null, product_id: l.product_id, production_status: l.production_status, stock_item: !!l.stock_item, wo_status: l.product_id ? woBy[`${l.sales_order_id}|${l.product_id}`] || null : null })
+      for (const l of (lns || []) as any[]) (linesBy[l.sales_order_id] ||= []).push({ sku: l.sku, description: l.description, quantity: num(l.quantity ?? l.qty), shipped: num(l.quantity_shipped), unit: l.unit_of_measure, unit_price: l.unit_price != null ? Number(l.unit_price) : null, product_id: l.product_id, production_status: l.production_status, stock_item: !!l.stock_item, wo_status: l.product_id ? woBy[`${l.sales_order_id}|${l.product_id}`] || null : null, ...purchaseFor(l) })
       for (const s of (shs || []) as any[]) (shipsBy[s.sales_order_id] ||= []).push({ date: s.ship_date, carrier: s.carrier, tracking: s.tracking_number, status: s.status || s.delivery_status, bol: s.bol_number })
       invoices = ((inv || []) as any[]).map(i => ({ number: i.invoice_number_display || (i.invoice_number ? String(i.invoice_number) : ''), date: i.invoice_date, due: i.due_date, total: num(i.total_amount), balance: num(i.balance_due), status: i.status, po: i.po_number, sales_order_id: i.sales_order_id }))
     }
