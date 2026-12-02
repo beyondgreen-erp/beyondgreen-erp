@@ -23,7 +23,7 @@ function QuoteForm({ p, onClose }: { p: any; onClose: () => void }) {
     if (!(Number(String(f.quantity).replace(/[^0-9.]/g, '')) > 0)) { setErr('Enter the quantity you need.'); return }
     setBusy(true)
     try {
-      const { ok, data } = await api('catalog-quote', { sku: p.sku, ...f })
+      const { ok, data } = await api('catalog-quote', { id: p.id, ...f })
       if (!ok) { setErr(data.error || 'Could not send the request.'); return }
       setDone(data.number)
     } finally { setBusy(false) }
@@ -84,7 +84,7 @@ function Catalog() {
   useEffect(() => { api('product-catalog').then(r => setData(r.ok ? r.data : { items: [], categories: [] })) }, [])
   const list = useMemo(() => {
     const t = q.trim().toLowerCase()
-    return (data?.items || []).filter(p => (cat === 'all' || p.category === cat) && (!t || `${p.sku} ${p.name} ${p.specs} ${p.category}`.toLowerCase().includes(t)))
+    return (data?.items || []).filter(p => (cat === 'all' || p.category === cat) && (!t || `${p.sku} ${p.name} ${p.specs} ${p.category} ${p.subcategory || ''}`.toLowerCase().includes(t)))
   }, [data, cat, q])
   if (!data) return <div className={`${cardCls} p-8 text-center text-sm text-gray-400`}>Loading products...</div>
   const groups = data.categories.filter(c => list.some(p => p.category === c.key))
@@ -94,7 +94,7 @@ function Catalog() {
       <div className="rounded-2xl p-5 sm:p-6 text-white" style={{ background: 'linear-gradient(120deg,#025f39,#037f4c 55%,#2fa36b)' }}>
         <p className="text-xs font-bold uppercase tracking-wider text-white/70">Product catalog 2026 - 2027</p>
         <p className="text-xl sm:text-2xl font-bold mt-1">Pick a product and request a quote</p>
-        <p className="text-sm text-white/85 mt-1 max-w-2xl">Certified compostable cutlery, straws, cups, bags and liners, made in the USA and through our partner factories. Every product can be customized in size, material, pack and branding.</p>
+        <p className="text-sm text-white/85 mt-1 max-w-2xl">Cutlery, straws, cups, bags, liners, food paper, foil, takeout containers, coffee bags and restroom paper, made in the USA and through our partner factories. Every product can be customized in size, material, pack and branding.</p>
       </div>
       <div className="flex flex-col sm:flex-row gap-2 sm:items-center">
         <div className="flex gap-1.5 overflow-x-auto pb-1 flex-1">
@@ -110,10 +110,10 @@ function Catalog() {
           <div><h2 className="text-base font-bold" style={{ color: INK }}>{g.key}</h2><p className="text-xs text-gray-500">{g.blurb}</p></div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {list.filter(p => p.category === g.key).map(p => (
-              <div key={p.sku} className={`${cardCls} overflow-hidden flex`}>
+              <div key={p.id} className={`${cardCls} overflow-hidden flex`}>
                 <button onClick={() => setOpen(p)} className="w-28 shrink-0 bg-[#F6F8F7]">{p.image_url && <img src={p.image_url} alt={p.name} loading="lazy" className="w-full h-full object-contain" />}</button>
                 <div className="p-3 flex-1 flex flex-col min-w-0">
-                  <p className="text-[11px] font-bold tracking-wide" style={{ color: GREEN }}>{p.sku}</p>
+                  <p className="text-[11px] font-bold tracking-wide" style={{ color: GREEN }}>{p.sku}{p.subcategory ? <span className="text-gray-400 font-semibold"> · {p.subcategory}</span> : null}</p>
                   <p className="text-sm font-bold leading-snug" style={{ color: INK }}>{p.name}</p>
                   {p.specs && <p className="text-xs text-gray-500 mt-0.5">{p.specs}</p>}
                   {p.pack && <p className="text-xs text-gray-400">{p.pack}</p>}
