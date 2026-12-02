@@ -413,18 +413,11 @@ const EditPanel = memo(function EditPanel({
               <div>
                 <label className={lblCalc}>On Hand Qty <span className="text-blue-400 font-normal">· counted in {baseUom}</span></label>
                 {editing ? (
-                  <>
-                    <input type="number" value={form.on_hand_qty} onChange={e => setForm(p => ({ ...p, on_hand_qty: e.target.value }))} className={inpCalc} />
-                    {String(Number(editing.on_hand_qty ?? 0)) !== String(parseFloat(form.on_hand_qty) || 0) ? (
-                      <div className="mt-1.5 rounded-lg bg-amber-50 border border-amber-200 px-2 py-1.5">
-                        <p className="text-[10px] text-amber-800 mb-1">Changing on-hand {Number(editing.on_hand_qty ?? 0)} → {parseFloat(form.on_hand_qty) || 0}. It is logged in the Inventory Ledger with your name. Reason:</p>
-                        <select value={(form as any).oh_reason} onChange={e => setForm(p => ({ ...p, oh_reason: e.target.value }))} className={inpCalc + ' py-1 text-xs'}>
-                          {['Manual adjustment', 'Cycle count', 'Found stock', 'Damaged / scrapped', 'Shrink / missing', 'Data entry correction', 'Returned to stock', 'Production not yet booked', 'Other'].map(r => <option key={r}>{r}</option>)}
-                        </select>
-                      </div>
-                    ) : <p className="text-[10px] text-gray-500 mt-1">Type the correct number to adjust — every change is logged with a reason.</p>}
-                  </>
-                ) : (
+<>
+<div className={inpCalc + ' bg-gray-50 text-gray-700 cursor-not-allowed'}>{Number(editing.on_hand_qty ?? 0).toLocaleString()}</div>
+<p className="text-[10px] text-gray-500 mt-1">On-hand only changes through Count or Transfer on the item row, so every change has a reason. Big changes go to Rudy or Veejay for approval.</p>
+</>
+) : (
                   <input type="number" value={form.on_hand_qty} onChange={e => setForm(p => ({ ...p, on_hand_qty: e.target.value }))} className={inpCalc} placeholder="Opening stock" />
                 )}
                 {curOnHand < 0 && <p className="text-[10px] text-amber-600 mt-1 font-medium">Negative = {Math.abs(curOnHand)} {baseUom} shipped before production was posted.</p>}
@@ -771,6 +764,7 @@ export default function InventoryPage() {
   const [labelProduct, setLabelProduct] = useState<Product | null>(null)
   const [zoneProduct, setZoneProduct] = useState<Product | null>(null)
   const [countProduct, setCountProduct] = useState<Product | null>(null)
+  const [transferProduct, setTransferProduct] = useState<Product | null>(null)
   const [negOnly, setNegOnly] = useState(false)
   const [zonedSet, setZonedSet] = useState<Set<string>>(new Set())
   const [deleting, setDeleting] = useState(false)
@@ -1092,16 +1086,11 @@ export default function InventoryPage() {
       }
     }
     setSaving(true)
-    const { error } = await sb.from('products').update({ on_hand_qty: next }).eq('id', editing.id)
-    if (error) { setErr(error.message); setSaving(false); return }
-    try {
-      await sb.from('inventory_movements').insert({
-        product_id: editing.id, sku: editing.sku, movement_type: 'produce',
-        qty: add, uom: normalizeUom(form.unit_of_measure) || editing.unit_of_measure || null, ref_table: 'manual',
-        note: `Finished-goods completion (+${add}) \u2014 on-hand ${cur} \u2192 ${next}`, created_by: userEmail || null,
-      })
-    } catch { /* never block on activity logging */ }
-    setSaving(false); closeEdit(); load()
+    const { data: cc, error } = await sb.rpc('inventory_cycle_count', { p_product_id: editing.id, p_counted: next, p_reason: 'Found stock', p_note: `Added +${add} from the Inventory board without using materials (receipt, return or found stock)` })
+    setSaving(false)
+    if (error) { setErr(error.message); return }
+    if ((cc as any)?.pending) alert((cc as any).message)
+    closeEdit(); load()
   }
 
   async function save() {
@@ -1253,6 +1242,7 @@ export default function InventoryPage() {
 
   return (
     <div className="p-4 md:p-6 min-h-screen" style={{background:"#F5F6FA"}}>
+<PendingCounts onChanged={load} />
       {loadError && (
         <div className="bg-red-500/10 border border-red-500/30 rounded-xl p-4 mb-4 flex items-center gap-3">
           <span className="text-red-400 text-sm flex-1">{loadError}</span>
@@ -1573,6 +1563,7 @@ export default function InventoryPage() {
                                   <div className="flex items-center gap-1 flex-nowrap overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                                     <button onClick={() => openEdit(p)} className="shrink-0 text-[11px] px-2 py-1 rounded bg-[#EEF0F4] hover:bg-[#E2E6EE] text-gray-600 transition-colors">Edit</button>
                                     <button onClick={() => setCountProduct(p)} title="Physical count — fixes on-hand the right way (reason + signed adjustment)" className={`shrink-0 text-[11px] px-2 py-1 rounded transition-colors ${(p.on_hand_qty ?? 0) < 0 ? 'bg-red-600 text-white hover:bg-red-700' : 'bg-[#EEF0F4] hover:bg-[#E2E6EE] text-gray-600'}`}>Count</button>
+<button onClick={() => setTransferProduct(p)} title="Move stock to another SKU in one logged step" className="shrink-0 text-[11px] px-2 py-1 rounded bg-[#E7F0FB] hover:bg-[#D6E6F8] text-[#2563EB] transition-colors">Transfer</button>
                                     {hasBom(p) && !isImport && <button onClick={() => setBomProduct(p)} className="shrink-0 text-[11px] px-2 py-1 rounded bg-[#EFE7FB] hover:bg-[#E3D5F8] text-[#7A3FB0] transition-colors">BOM</button>}
                                     <button onClick={() => setZoneProduct(p)} className={`shrink-0 text-[11px] px-2 py-1 rounded transition-colors ${zonedSet.has(p.id)?'bg-[#E7F0FB] text-[#2563EB] hover:bg-[#D6E6F8]':'bg-blue-500 text-white animate-pulse'}`}>Zone</button>
                                     {isFG && <button onClick={() => setLabelProduct(p)} className="shrink-0 text-[11px] px-2 py-1 rounded bg-[#FBF0DD] hover:bg-[#F6E4C1] text-[#8A5A0B] transition-colors">Label</button>}
@@ -1730,6 +1721,7 @@ export default function InventoryPage() {
         <AllocDetailModal product={allocDetail} onClose={() => setAllocDetail(null)} />
       )}
       {countProduct && <CountModal product={countProduct} onClose={() => setCountProduct(null)} onDone={() => { setCountProduct(null); load() }} />}
+{transferProduct && <TransferModal product={transferProduct} products={rows} onClose={() => setTransferProduct(null)} onDone={() => { setTransferProduct(null); load() }} />}
       {zoneProduct && (
         <ZonePicker productId={zoneProduct.id} productName={zoneProduct.product_name} currentUserEmail={userEmail} onClose={() => { setZoneProduct(null); loadZoned() }} />
       )}
@@ -1890,51 +1882,197 @@ function AllocPanel({ product, userEmail, onClose }: { product: any; userEmail: 
 }
 
 
-/* ── Cycle count: counted qty + reason → signed adjust movement, on-hand set, count logged ───────── */
+/* Count controls (Dec 2026): reason + note required, big or negative changes go to Rudy or Veejay for approval */
+const CC_REASONS = ['Shelf count', 'Found stock', 'Damaged / scrapped', 'Receiving error', 'Production entry error', 'Shipping entry error', 'Returned to stock']
+const CC_NEG_REASONS = ['Receipt was never entered', 'Production was never entered', 'Shipment or usage entered twice', 'Not sure, needs review']
+const ccFmt = (v: any, dp = 2) => (Number(v) || 0).toLocaleString('en-US', { maximumFractionDigits: dp })
+
 function CountModal({ product, onClose, onDone }: { product: Product; onClose: () => void; onDone: () => void }) {
   const sb = useMemo(() => createSupabaseBrowserClient(), [])
+  const system = Number(product.on_hand_qty ?? 0)
+  const neg = system < 0
   const [counted, setCounted] = useState<string>('')
-  const [reason, setReason] = useState('Cycle count')
+  const [reason, setReason] = useState('')
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
-  const system = Number(product.on_hand_qty ?? 0)
+  const [done, setDone] = useState('')
   const c = counted === '' ? null : Number(counted)
   const variance = c === null || isNaN(c) ? null : c - system
+  const cost = Number((product as any).bom_cost) || Number((product as any).unit_cost) || 0
+  const value = variance === null ? 0 : Math.abs(variance) * cost
+  const pct = system > 0 && variance !== null ? Math.abs(variance) / system : 0
+  const needsApproval = variance !== null && variance !== 0 && (neg || value > 500 || (pct > 0.2 && value > 50))
+  const reasons = neg ? CC_NEG_REASONS : CC_REASONS
   useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }; document.addEventListener('keydown', k); return () => document.removeEventListener('keydown', k) }, [onClose])
   async function submit() {
     if (c === null || isNaN(c) || c < 0) { setErr('Enter the quantity you physically counted.'); return }
+    if (!reason) { setErr('Please pick a reason.'); return }
+    if (variance !== 0 && note.trim().length < 5) { setErr('Please add a short note saying what caused the difference.'); return }
     setBusy(true); setErr('')
-    const { error } = await sb.rpc('inventory_cycle_count', { p_product_id: product.id, p_counted: c, p_reason: reason, p_note: note.trim() || null })
+    const { data, error } = await sb.rpc('inventory_cycle_count', { p_product_id: product.id, p_counted: c, p_reason: reason, p_note: note.trim() || null })
     setBusy(false)
     if (error) { setErr(error.message); return }
+    const d: any = data || {}
+    if (d.pending || d.duplicate) { setDone(d.message || 'Saved.'); return }
     onDone()
   }
   const inp = 'w-full bg-white border border-[#E4E6EE] rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#0F7A4E]/30'
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center p-4" style={{ background: 'rgba(26,32,53,0.5)' }} onClick={onClose}>
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md border border-[#E4E6EE] overflow-hidden" onClick={e => e.stopPropagation()}>
-        <div className="flex items-center justify-between px-5 py-3.5 text-white" style={{ background: system < 0 ? '#B91C1C' : '#0F7A4E' }}>
+      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md border border-[#E4E6EE] overflow-hidden max-h-[92vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
+        <div className="flex items-center justify-between px-5 py-3.5 text-white" style={{ background: neg ? '#B91C1C' : '#0F7A4E' }}>
           <div><p className="text-white/70 text-[11px] uppercase tracking-wide">Physical count</p><h2 className="font-bold leading-tight">{product.sku}</h2><p className="text-xs text-white/80 truncate max-w-[300px]">{product.product_name}</p></div>
           <button onClick={onClose} className="text-white/80 hover:text-white text-2xl leading-none">&times;</button>
         </div>
-        <div className="p-5 space-y-3">
-          {system < 0 && <div className="rounded-lg bg-red-50 border border-red-200 text-red-800 text-xs px-3 py-2">The system shows <b>{system}</b> — a negative number is never real stock. Count the shelf and enter what is actually there; the ledger records the correction with your name on it.</div>}
-          <div className="grid grid-cols-3 gap-3 text-center">
-            <div className="rounded-xl bg-[#F6F7FB] py-2"><p className="text-[10px] uppercase text-gray-400">System</p><p className="text-lg font-bold text-[#1A1D2E]">{system}</p></div>
-            <div className="rounded-xl bg-[#F6F7FB] py-2"><p className="text-[10px] uppercase text-gray-400">Counted</p><p className="text-lg font-bold text-[#1A1D2E]">{c === null || isNaN(c) ? '—' : c}</p></div>
-            <div className={`rounded-xl py-2 ${variance === null ? 'bg-[#F6F7FB]' : variance === 0 ? 'bg-emerald-50' : 'bg-amber-50'}`}><p className="text-[10px] uppercase text-gray-400">Variance</p><p className={`text-lg font-bold ${variance === null ? 'text-gray-300' : variance === 0 ? 'text-emerald-700' : variance > 0 ? 'text-emerald-700' : 'text-red-700'}`}>{variance === null ? '—' : (variance > 0 ? '+' : '') + variance}</p></div>
+        {done ? (
+          <div className="p-5 space-y-3">
+            <div className="rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-sm px-3 py-3">{done}</div>
+            <button onClick={onDone} className="w-full text-white font-semibold py-2 rounded-lg" style={{ background: '#0F7A4E' }}>Close</button>
           </div>
-          <label className="block"><span className="text-xs font-medium text-gray-600">Quantity counted ({product.unit_of_measure || 'units'}) *</span><input autoFocus type="number" min={0} step="any" inputMode="decimal" className={inp + ' text-lg font-semibold'} value={counted} onChange={e => setCounted(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') submit() }} /></label>
-          <label className="block"><span className="text-xs font-medium text-gray-600">Reason</span><select className={inp} value={reason} onChange={e => setReason(e.target.value)}>{['Cycle count', 'Found stock', 'Damaged / scrapped', 'Shrink / missing', 'Data entry correction', 'Returned to stock', 'Other'].map(r => <option key={r}>{r}</option>)}</select></label>
-          <label className="block"><span className="text-xs font-medium text-gray-600">Note (optional)</span><input className={inp} value={note} onChange={e => setNote(e.target.value)} placeholder="Where it was, what happened…" /></label>
+        ) : (
+          <div className="p-5 space-y-3">
+            {neg && <div className="rounded-lg bg-red-50 border border-red-200 text-red-800 text-xs px-3 py-2">The system shows <b>{system}</b>. A negative number means a receipt, production or shipment entry is missing or doubled. Please find that entry first if you can. If you still need to count it, pick what you think was missed; this count goes to Rudy or Veejay for approval.</div>}
+            <div className="grid grid-cols-3 gap-3 text-center">
+              <div className="rounded-xl bg-[#F6F7FB] py-2"><p className="text-[10px] uppercase text-gray-400">System</p><p className="text-lg font-bold text-[#1A1D2E]">{ccFmt(system)}</p></div>
+              <div className="rounded-xl bg-[#F6F7FB] py-2"><p className="text-[10px] uppercase text-gray-400">Counted</p><p className="text-lg font-bold text-[#1A1D2E]">{c === null || isNaN(c) ? '-' : ccFmt(c)}</p></div>
+              <div className={`rounded-xl py-2 ${variance === null ? 'bg-[#F6F7FB]' : variance === 0 ? 'bg-emerald-50' : 'bg-amber-50'}`}><p className="text-[10px] uppercase text-gray-400">Variance</p><p className={`text-lg font-bold ${variance === null ? 'text-gray-300' : variance >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>{variance === null ? '-' : (variance > 0 ? '+' : '') + ccFmt(variance)}</p></div>
+            </div>
+            <label className="block"><span className="text-xs font-medium text-gray-600">Quantity counted on the shelf ({product.unit_of_measure || 'units'}) *</span><input autoFocus type="number" min={0} step="any" inputMode="decimal" className={inp + ' text-lg font-semibold'} value={counted} onChange={e => setCounted(e.target.value)} /></label>
+            <label className="block"><span className="text-xs font-medium text-gray-600">{neg ? 'What do you think was missed? *' : 'Reason *'}</span><select className={inp} value={reason} onChange={e => setReason(e.target.value)}><option value="">Pick one...</option>{reasons.map(r => <option key={r}>{r}</option>)}</select></label>
+            <label className="block"><span className="text-xs font-medium text-gray-600">What caused the difference? {variance !== null && variance !== 0 ? '*' : '(optional)'}</span><input className={inp} value={note} onChange={e => setNote(e.target.value)} placeholder="e.g. pallet found in the back, scrap from the Tuesday run" /></label>
+            {needsApproval && <p className="text-[11px] rounded-lg bg-amber-50 border border-amber-200 text-amber-900 px-3 py-2">This change {neg ? 'starts from a negative number' : `is worth about $${ccFmt(value, 0)}`}, so it goes to Rudy or Veejay for approval before on-hand changes.</p>}
+            {err && <p className="text-xs text-red-600">{err}</p>}
+            <div className="flex gap-2 pt-1">
+              <button onClick={submit} disabled={busy || c === null} className="flex-1 text-white font-semibold py-2 rounded-lg disabled:opacity-50" style={{ background: '#0F7A4E' }}>{busy ? 'Posting...' : variance === 0 ? 'Confirm count (no change)' : needsApproval ? 'Send for approval' : 'Post count'}</button>
+              <button onClick={onClose} className="flex-1 bg-gray-100 hover:bg-gray-200 text-gray-800 font-medium py-2 rounded-lg">Cancel</button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/* Move stock from one SKU to another in one logged step (same unit of measure) */
+function TransferModal({ product, products, onClose, onDone }: { product: Product; products: Product[]; onClose: () => void; onDone: () => void }) {
+  const sb = useMemo(() => createSupabaseBrowserClient(), [])
+  const [q, setQ] = useState('')
+  const [toId, setToId] = useState('')
+  const [qty, setQty] = useState('')
+  const [note, setNote] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const uom = String(product.unit_of_measure || '').trim().toUpperCase()
+  const options = useMemo(() => products.filter(p => p.id !== product.id && (p as any).is_active !== false
+    && String(p.unit_of_measure || '').trim().toUpperCase() === uom
+    && (!q.trim() || `${p.sku} ${p.product_name}`.toLowerCase().includes(q.trim().toLowerCase()))).slice(0, 40), [products, product.id, uom, q])
+  const target = products.find(p => p.id === toId)
+  const onHand = Number(product.on_hand_qty ?? 0)
+  useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }; document.addEventListener('keydown', k); return () => document.removeEventListener('keydown', k) }, [onClose])
+  async function submit() {
+    const n = Number(qty)
+    if (!toId) { setErr('Pick the item the stock is moving to.'); return }
+    if (!(n > 0)) { setErr('Enter a quantity greater than zero.'); return }
+    if (n > onHand) { setErr(`${product.sku} only has ${ccFmt(onHand)} on hand.`); return }
+    if (note.trim().length < 5) { setErr('Please add a short note saying why the stock is moving.'); return }
+    setBusy(true); setErr('')
+    const { error } = await sb.rpc('inventory_transfer', { p_from: product.id, p_to: toId, p_qty: n, p_note: note.trim() })
+    setBusy(false)
+    if (error) { setErr(error.message); return }
+    onDone()
+  }
+  const inp = 'w-full bg-white border border-[#E4E6EE] rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#3B6FE0]/30'
+  return (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4" style={{ background: 'rgba(26,32,53,0.5)' }} onClick={onClose}>
+      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md border border-[#E4E6EE] overflow-hidden max-h-[92vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
+        <div className="flex items-center justify-between px-5 py-3.5 text-white" style={{ background: '#3B6FE0' }}>
+          <div><p className="text-white/70 text-[11px] uppercase tracking-wide">Transfer stock</p><h2 className="font-bold leading-tight">{product.sku}</h2><p className="text-xs text-white/80">On hand: {ccFmt(onHand)} {product.unit_of_measure || ''}</p></div>
+          <button onClick={onClose} className="text-white/80 hover:text-white text-2xl leading-none">&times;</button>
+        </div>
+        <div className="p-5 space-y-3">
+          <p className="text-[11px] text-gray-500">Use this when stock is relabeled or moved to another SKU (for example standard to Sysco straws). Both items keep a matching ledger entry. Only items with the same unit of measure ({product.unit_of_measure || '?'}) are listed.</p>
+          <label className="block"><span className="text-xs font-medium text-gray-600">Move to *</span><input className={inp} value={q} onChange={e => setQ(e.target.value)} placeholder="Search SKU or name" /></label>
+          <div className="max-h-40 overflow-y-auto rounded-lg border border-[#E4E6EE] divide-y">
+            {options.length === 0 ? <p className="text-xs text-gray-400 italic px-3 py-2">No matching items with the same unit.</p> : options.map(p => (
+              <button key={p.id} onClick={() => setToId(p.id)} className={`w-full text-left px-3 py-1.5 text-xs ${toId === p.id ? 'bg-[#E7F0FB] text-[#1D4ED8] font-semibold' : 'hover:bg-gray-50'}`}><b>{p.sku}</b> <span className="text-gray-500">{p.product_name}</span> <span className="text-gray-400">({ccFmt(p.on_hand_qty)})</span></button>
+            ))}
+          </div>
+          <label className="block"><span className="text-xs font-medium text-gray-600">Quantity ({product.unit_of_measure || 'units'}) *</span><input type="number" min={0} step="any" inputMode="decimal" className={inp} value={qty} onChange={e => setQty(e.target.value)} /></label>
+          <label className="block"><span className="text-xs font-medium text-gray-600">Why is it moving? *</span><input className={inp} value={note} onChange={e => setNote(e.target.value)} placeholder="e.g. relabeled for the Sysco order" /></label>
+          {target && Number(qty) > 0 && <p className="text-[11px] text-gray-600">{product.sku}: {ccFmt(onHand)} to {ccFmt(onHand - Number(qty))} · {target.sku}: {ccFmt(target.on_hand_qty)} to {ccFmt(Number(target.on_hand_qty ?? 0) + Number(qty))}</p>}
           {err && <p className="text-xs text-red-600">{err}</p>}
           <div className="flex gap-2 pt-1">
-            <button onClick={submit} disabled={busy || c === null} className="flex-1 text-white font-semibold py-2 rounded-lg disabled:opacity-50" style={{ background: '#0F7A4E' }}>{busy ? 'Posting…' : variance === 0 ? 'Confirm count (no change)' : 'Post count'}</button>
+            <button onClick={submit} disabled={busy} className="flex-1 text-white font-semibold py-2 rounded-lg disabled:opacity-50" style={{ background: '#3B6FE0' }}>{busy ? 'Moving...' : 'Transfer'}</button>
             <button onClick={onClose} className="flex-1 bg-gray-100 hover:bg-gray-200 text-gray-800 font-medium py-2 rounded-lg">Cancel</button>
           </div>
         </div>
       </div>
+    </div>
+  )
+}
+
+/* Counts waiting for approval: approvers approve or decline, the counter can withdraw */
+function PendingCounts({ onChanged }: { onChanged: () => void }) {
+  const sb = useMemo(() => createSupabaseBrowserClient(), [])
+  const [rows, setRows] = useState<any[]>([])
+  const [approver, setApprover] = useState(false)
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState('')
+  const [msg, setMsg] = useState('')
+  const load = useCallback(async () => {
+    const [{ data }, { data: ap }] = await Promise.all([
+      sb.from('inventory_count_requests').select('*').eq('status', 'pending').order('requested_at', { ascending: false }),
+      sb.rpc('inventory_is_count_approver'),
+    ])
+    setRows((data as any[]) || []); setApprover(!!ap)
+  }, [sb])
+  useEffect(() => { load(); try { if (new URLSearchParams(window.location.search).get('approvals')) setOpen(true) } catch { /* */ } }, [load])
+  async function decide(id: string, approve: boolean) {
+    let note: string | null = null
+    if (!approve) { note = prompt('Why is this count not approved? The person who counted will see this.'); if (note === null) return }
+    setBusy(id); setMsg('')
+    const { error } = await sb.rpc('inventory_count_decide', { p_request: id, p_approve: approve, p_note: note })
+    setBusy('')
+    if (error) { setMsg(error.message); return }
+    await load(); onChanged()
+  }
+  async function withdraw(id: string) {
+    if (!confirm('Withdraw this count? On-hand stays as it is.')) return
+    setBusy(id); setMsg('')
+    const { error } = await sb.rpc('inventory_count_cancel', { p_request: id })
+    setBusy('')
+    if (error) { setMsg(error.message); return }
+    await load()
+  }
+  if (!rows.length) return null
+  return (
+    <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50">
+      <button onClick={() => setOpen(o => !o)} className="w-full flex items-center justify-between px-4 py-2.5 text-left">
+        <span className="text-sm font-semibold text-amber-900">{rows.length} count{rows.length === 1 ? '' : 's'} waiting for approval</span>
+        <span className="text-xs font-semibold text-amber-800">{open ? 'Hide' : 'Review'}</span>
+      </button>
+      {open && (
+        <div className="px-4 pb-3 space-y-2">
+          {msg && <p className="text-xs text-red-600">{msg}</p>}
+          {rows.map(r => (
+            <div key={r.id} className="bg-white rounded-lg border border-amber-200 p-3 text-xs">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <p><b className="text-sm">{r.sku}</b> <span className="text-gray-500">system {ccFmt(r.system_qty)} to counted {ccFmt(r.counted_qty)} {r.uom || ''}</span> <span className={Number(r.variance) < 0 ? 'text-red-700 font-semibold' : 'text-emerald-700 font-semibold'}>({Number(r.variance) > 0 ? '+' : ''}{ccFmt(r.variance)}, about ${ccFmt(Math.abs(Number(r.value_change) || 0), 0)})</span></p>
+                <p className="text-gray-400">{String(r.requested_by || '').split('@')[0]} · {new Date(r.requested_at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</p>
+              </div>
+              <p className="mt-1"><span className="text-gray-500">Reason:</span> {r.reason} · <span className="text-gray-500">Note:</span> {r.note}</p>
+              <p className="text-amber-800 mt-0.5">Needs approval because {r.why}.</p>
+              <div className="flex flex-wrap gap-2 mt-2">
+                {approver && <button disabled={busy === r.id} onClick={() => decide(r.id, true)} className="px-3 py-1 rounded bg-[#0F7A4E] text-white font-semibold disabled:opacity-50">Approve</button>}
+                {approver && <button disabled={busy === r.id} onClick={() => decide(r.id, false)} className="px-3 py-1 rounded bg-[#FBE9E9] text-[#B3261E] font-semibold disabled:opacity-50">Not approved</button>}
+                <button disabled={busy === r.id} onClick={() => withdraw(r.id)} className="px-3 py-1 rounded bg-gray-100 text-gray-700 disabled:opacity-50">Withdraw</button>
+              </div>
+            </div>
+          ))}
+          {!approver && <p className="text-[11px] text-amber-800">Rudy or Veejay will review these. On-hand changes once a count is approved.</p>}
+        </div>
+      )}
     </div>
   )
 }

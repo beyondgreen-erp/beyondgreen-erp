@@ -591,9 +591,8 @@ function LinesTable({ orderId, onLineUpdated }: { orderId: string; onLineUpdated
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       if (!pid && line.sku) { const { data: pf } = await sb.from('products').select('id').ilike('sku', line.sku).limit(1); pid = (pf?.[0] as any)?.id ?? null }
       const { data: au } = await sb.auth.getUser()
-      await sb.from('inventory_movements').insert({ product_id: pid, sku: line.sku || null, movement_type: 'stock', qty: signed, uom: line.unit_of_measure || null, ref_table: 'sales_order_lines', ref_id: line.id, note, created_by: au?.user?.email || 'system' })
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      if (pid) { const { data: pr } = await sb.from('products').select('on_hand_qty').eq('id', pid).maybeSingle(); await sb.from('products').update({ on_hand_qty: Number((pr as any)?.on_hand_qty || 0) + signed }).eq('id', pid) }
+      const { error: pe } = await sb.rpc('inventory_post_movement', { p_product_id: pid, p_sku: line.sku || null, p_movement_type: 'stock', p_qty: signed, p_uom: line.unit_of_measure || null, p_ref_table: 'sales_order_lines', p_ref_id: line.id, p_note: note, p_created_by: au?.user?.email || null })
+if (pe) alert('Stock was not posted: ' + pe.message)
     } catch { /* ledger posting is best-effort */ }
   }
   // Original ordered amount = what still ships (quantity) + what was pulled to inventory (stock_qty).

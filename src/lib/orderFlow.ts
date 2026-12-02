@@ -591,17 +591,9 @@ export async function completeWorkOrder(
   if (sku && !(wo as any).product_id) {
     const { data: prod } = await sb.from('products').select('id, on_hand_qty, unit_of_measure').eq('sku', sku).maybeSingle()
     if (prod) {
-      await sb.from('products')
-        .update({ on_hand_qty: ((prod as any).on_hand_qty ?? 0) + qtyProduced })
-        .eq('sku', sku)
-      try {
-        await sb.from('inventory_movements').insert({
-          product_id: (prod as any).id, sku, movement_type: 'produce', qty: qtyProduced,
-          uom: (prod as any).unit_of_measure || null, lot_number: lotNumber,
-          ref_table: 'production', ref_id: workOrderId,
-          note: `Lot ${lotNumber} closed`, created_by: null,
-        })
-      } catch { /* never block the lot close on activity logging */ }
+      // One step in the database: the produce movement and the on-hand change together.
+const { error: mvErr } = await sb.rpc('inventory_post_movement', { p_product_id: (prod as any).id, p_sku: sku, p_movement_type: 'produce', p_qty: qtyProduced, p_uom: (prod as any).unit_of_measure || null, p_lot: lotNumber, p_ref_table: 'production', p_ref_id: workOrderId, p_note: `Lot ${lotNumber} closed` })
+if (mvErr) return { success: false, message: `Lot ${lotNumber} was created but stock was not posted: ${mvErr.message}` }
     }
   }
 
@@ -877,9 +869,8 @@ export async function shipOrder(
       if (prod) {
         const prevQty = (prod as any).on_hand_qty ?? 0
         // Movement first (the DB guard refuses it if stock is short), then the exact deduction — no flooring at 0, which hid deficits for months.
-        const { error: mvErr } = await sb.from('inventory_movements').insert({ product_id: (prod as any).id, sku: l.sku, movement_type: 'ship', qty: -l.qtyToShip, uom: (prod as any).unit_of_measure ?? null, ref_table: 'sales_orders', ref_id: orderId, created_by: 'system', note: `Partial shipment on order ${orderRef}` })
-        if (mvErr) return { success: false, message: mvErr.message }
-        await sb.from('products').update({ on_hand_qty: prevQty - l.qtyToShip }).eq('sku', l.sku)
+        const { error: mvErr } = await sb.rpc('inventory_post_movement', { p_product_id: (prod as any).id, p_sku: l.sku, p_movement_type: 'ship', p_qty: -l.qtyToShip, p_uom: (prod as any).unit_of_measure ?? null, p_ref_table: 'sales_orders', p_ref_id: orderId, p_note: `Partial shipment on order ${orderRef}` })
+if (mvErr) return { success: false, message: mvErr.message }
         inventoryChanges.push({ sku: l.sku, qty: l.qtyToShip, prevQty })
       }
     }
@@ -998,9 +989,10 @@ export async function undoFlow(undoData: any): Promise<FlowResult> {
 
     for (const change of (undoData.inventoryChanges ?? [])) {
       if (!change.sku) continue
-      const { data: prod } = await sb.from('products').select('id, unit_of_measure').eq('sku', change.sku).maybeSingle()
-      await sb.from('products').update({ on_hand_qty: change.prevQty }).eq('sku', change.sku)
-      if (prod) await sb.from('inventory_movements').insert({ product_id: (prod as any).id, sku: change.sku, movement_type: 'adjust', qty: change.qty, uom: (prod as any).unit_of_measure ?? null, ref_table: 'sales_orders', ref_id: undoData.orderId ?? null, created_by: 'system', note: 'Reversed shipment (undo)' })
+      // Adds the shipped quantity back on top of today's balance (never resets to an old number,
+// which would wipe out anything posted since the shipment).
+const { data: prod } = await sb.from('products').select('id').eq('sku', change.sku).maybeSingle()
+await sb.rpc('inventory_post_movement', { p_product_id: (prod as any)?.id ?? null, p_sku: change.sku, p_movement_type: 'adjust', p_qty: change.qty, p_ref_table: 'sales_orders', p_ref_id: undoData.orderId ?? null, p_note: 'Reversed shipment (undo)' })
     }
 
     // Reverse per-line shipped quantities (partial shipments)
