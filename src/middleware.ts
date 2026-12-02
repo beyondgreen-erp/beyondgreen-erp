@@ -46,6 +46,7 @@ function isProofPath(pathname: string): boolean {
 
 function isPortalPath(pathname: string): boolean {
   return pathname === '/portal' || pathname.startsWith('/portal/') ||
+    pathname === '/dataroom' || pathname.startsWith('/api/dataroom/') ||
     pathname.startsWith('/api/portal') || pathname.startsWith('/api/avatar') || pathname.startsWith('/api/site/templates/') || pathname.startsWith('/api/site/design/') || pathname.startsWith('/api/site/compliance/') ||
     pathname.startsWith('/_next') || pathname === '/sw.js' || pathname === '/manifest.json' ||
     /\.(?:png|jpe?g|gif|svg|ico|webp|css|js|woff2?|ttf|otf|map)$/i.test(pathname)
@@ -93,6 +94,17 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(RFQ_PUBLIC_SITE)
   }
 
+  // Data room: never indexed, never framed by other sites, no referrer leaks.
+  if (pathname === '/dataroom' || pathname.startsWith('/api/dataroom/')) {
+    const res = NextResponse.next()
+    res.headers.set('X-Robots-Tag', 'noindex, nofollow')
+    res.headers.set('X-Frame-Options', 'SAMEORIGIN')
+    res.headers.set('Referrer-Policy', 'no-referrer')
+    res.headers.set('X-Content-Type-Options', 'nosniff')
+    res.headers.set('Cache-Control', 'no-store')
+    return res
+  }
+
   // Dedicated portal host: only the client portal is reachable; the ERP is invisible.
   if (PORTAL_HOSTS.includes(host)) {
     if (isPortalPath(pathname)) return NextResponse.next()
@@ -129,6 +141,7 @@ export async function middleware(request: NextRequest) {
     pathname.startsWith('/board/') ||
     pathname.startsWith('/shift/') ||
     pathname.startsWith('/portal') ||
+    pathname === '/dataroom' ||
     pathname.startsWith('/ship-docs') ||
     pathname.startsWith('/forms') ||
     pathname.startsWith('/outlook-addin/') ||
