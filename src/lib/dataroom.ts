@@ -113,7 +113,7 @@ export async function logEvent(e: { viewer_id?: string | null; email?: string | 
 
 // ── email ─────────────────────────────────────────────────────────────────────
 export function emailShell(title: string, inner: string) {
-  const logo = 'https://portal.byndgrn.com/api/dataroom/logo'
+  const logo = 'https://portal.byndgrn.com/letterhead-logo.png'
   return `<!doctype html><html><body style="margin:0;background:#f4f6f5;font-family:Arial,Helvetica,sans-serif;color:#1F2937">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:28px 12px">
 <table role="presentation" width="580" cellpadding="0" cellspacing="0" style="max-width:580px;background:#ffffff;border-radius:6px;border:1px solid #e3e8e5">
