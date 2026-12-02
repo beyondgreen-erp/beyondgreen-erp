@@ -19,6 +19,7 @@ import FileUpload from '@/components/FileUpload'
 import CustomerProofPanel from '@/components/CustomerProofPanel'
 import InventoryCheckModal from '@/components/InventoryCheckModal'
 import { statusColor } from '@/lib/statusColors'
+import PortalOrderBanner, { portalAccountsFor } from '@/components/PortalOrderBanner'
 import { generateOrderPDF, generateAcknowledgementPDF, generatePackingSlip, type PDFLine, type PDFOrder, type PDFCustomer } from '@/lib/pdfHelpers'
 import BomEditor from '@/app/sales/inventory/BomEditor'
 import PoExtractUpload from '@/components/PoExtractUpload'
@@ -321,6 +322,9 @@ interface SalesOrder {
   sales_rep?: string | null
   client_portal_visible?: boolean | null
   client_portal_name?: string | null
+  lead_time_days?: number | null
+  ack_sent_at?: string | null
+  ack_sent_by?: string | null
   broker_cost?: number | null
   broker_commission_basis?: string | null
   broker_commission_paid?: boolean | null
@@ -424,7 +428,7 @@ const fmtD = (d: string | null) =>
   d ? new Date(d + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—'
 const inp = 'w-full bg-white border border-[#E4E6EE] text-[#1A1D2E] placeholder-[#9CA3AF] rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 transition'
 
-interface PortalClient { id: string; customer_id: string | null; company_name: string | null; name: string | null; email: string | null }
+interface PortalClient { id: string; customer_id: string | null; company_name: string | null; name: string | null; email: string | null; approved_at?: string | null; last_login_at?: string | null }
 function portalCustomerOptions(portals: PortalClient[]): { customer_id: string; label: string }[] {
   const seen = new Set<string>(); const out: { customer_id: string; label: string }[] = []
   for (const p of portals) { if (!p.customer_id || seen.has(p.customer_id)) continue; seen.add(p.customer_id); out.push({ customer_id: p.customer_id, label: p.company_name || p.name || p.email || 'Client' }) }
@@ -760,7 +764,7 @@ const emptyForm = {
   shipping_address: '', billing_address: '', total_amount: '', purchase_order_url: '', packing_slip_url: '',
   bol: '', additional_comments: '',
   terms: 'Net 30', fob: 'Santa Ana', sales_rep: 'RP',
-  client_portal_visible: false, client_portal_name: '',
+  client_portal_visible: false, client_portal_name: '', lead_time_days: '',
   broker_cost: '', broker_commission_basis: 'po_7', broker_commission_paid: false, broker_commission_status: 'waiting_customer',
 }
 type F = typeof emptyForm
@@ -1021,6 +1025,11 @@ function EditPanel({
   requestingPart: boolean
 }) {
   const sb = useMemo(() => createSupabaseBrowserClient(), [])
+  // New order for a customer with a portal account: share it on the portal by default (staff can untick).
+  const portalConnected = portalAccountsFor(portals, form.customer_id).length > 0
+  useEffect(() => {
+    if (open && !editing && portalConnected) setForm(p => (p.client_portal_visible ? p : { ...p, client_portal_visible: true }))
+  }, [open, editing, portalConnected, form.customer_id, setForm])
   const [skuDropdown, setSkuDropdown] = useState<number | null>(null)
   const [skuQ, setSkuQ] = useState('')
 
@@ -1283,6 +1292,21 @@ function EditPanel({
               </span>
             </div>
           )}
+          <PortalOrderBanner
+            customerId={form.customer_id}
+            portals={portals}
+            shared={!!form.client_portal_visible}
+            onShared={v => setForm(p => ({ ...p, client_portal_visible: v }))}
+            orderDate={form.order_date}
+            leadTimeDays={form.lead_time_days}
+            shipBy={form.ship_date}
+            onField={(k, v) => setForm(p => ({ ...p, [k]: v }))}
+            ackSentAt={editing?.ack_sent_at ?? null}
+            ackSentBy={editing?.ack_sent_by ?? null}
+            onSendAck={onSendAck}
+            ackBusy={emailBusy === 'ack'}
+            saved={!!editing}
+          />
           {/* Workflow Progress */}
           {editing && (
             <div className="bg-[#F5F6FA] rounded-xl px-4 py-3">
@@ -2037,7 +2061,7 @@ export default function OrdersPage() {
       // leaves the order open (see isCompleted below) — and (b) show how many shipments/
       // partials have gone out per order on the board.
       sb.from('shipments').select('sales_order_id, order_id, status').not('sales_order_id', 'is', null),
-      sb.from('portal_clients').select('id, customer_id, company_name, name, email').eq('is_active', true),
+      sb.from('portal_clients').select('id, customer_id, company_name, name, email, approved_at, last_login_at').eq('is_active', true),
     ])
     if (!userEmail) { sb.auth.getUser().then(({ data }) => { if (data.user?.email) { setUserEmail(data.user.email); sb.from('erp_user_roles').select('role').eq('email', data.user.email).maybeSingle().then(({ data: r }) => setUserRole((r as any)?.role || '')) } }) }
     if (oErr) setLoadError('Failed to load orders: ' + oErr.message)
@@ -2336,6 +2360,9 @@ export default function OrdersPage() {
         + `<p>Dear Customer,</p>`
         + `<p>Thank you for your order!</p>`
         + `<p>This order is under review. We will contact you if there are any questions or issues with your order request.</p>`
+        + (portalAccountsFor(portals, form.customer_id).length && form.client_portal_visible
+          ? `<p>We see that you have access to the beyondGREEN client portal. This order is also posted there, and you can follow the status of each item at <a href="https://portal.byndgrn.com/portal/orders">portal.byndgrn.com</a>.</p>`
+          : '')
         + `<p>Thank you,<br/>beyondGREEN</p></div>`
       const res = await fetch('/api/send-email', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
         to, bcc: 'Rudy@beyondgreenbiotech.com', reply_to: 'accounting@byndgrn.com',
@@ -2344,6 +2371,11 @@ export default function OrdersPage() {
       }) })
       const j = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(j.error || 'Send failed')
+      if (editingOrder) {
+        const stamp = { ack_sent_at: new Date().toISOString(), ack_sent_by: userEmail || null }
+        await sb.from('sales_orders').update(stamp).eq('id', editingOrder.id)
+        setEditingOrder(prev => prev ? { ...prev, ...stamp } : prev)
+      }
       alert('\u2713 Order Acknowledgement sent to ' + to + ' (a copy also goes to Rudy@beyondgreenbiotech.com).')
     } catch (e: any) { alert('Could not send acknowledgement: ' + (e?.message || e)) }
     setEmailBusy(null)
@@ -2472,7 +2504,7 @@ export default function OrdersPage() {
   // again, so a window left open for hours can't quietly put old values back over a
   // teammate's newer edits (PO#, ship-to, quantities, price…).
   const openSnap = useRef<{ id: string; head: string; lines: string } | null>(null)
-  const HEAD_KEYS = ['notes', 'order_section', 'order_number', 'po_number', 'status', 'facility', 'carrier', 'order_date', 'production_start', 'estimated_completion', 'required_ship_date', 'ship_date', 'customer_id', 'customer_email', 'customer_phone', 'shipping_address', 'billing_address', 'purchase_order_url', 'packing_slip_url', 'bol', 'additional_comments', 'terms', 'fob', 'sales_rep', 'client_portal_visible', 'client_portal_name', 'broker_cost', 'broker_commission_basis', 'broker_commission_status']
+  const HEAD_KEYS = ['notes', 'order_section', 'order_number', 'po_number', 'status', 'facility', 'carrier', 'order_date', 'production_start', 'estimated_completion', 'required_ship_date', 'ship_date', 'customer_id', 'customer_email', 'customer_phone', 'shipping_address', 'billing_address', 'purchase_order_url', 'packing_slip_url', 'bol', 'additional_comments', 'terms', 'fob', 'sales_rep', 'client_portal_visible', 'client_portal_name', 'lead_time_days', 'broker_cost', 'broker_commission_basis', 'broker_commission_status']
   const LINE_KEYS = ['id', 'sku', 'description', 'quantity', 'unit_of_measure', 'unit_price', 'uom_factor', 'qty_base', 'added_details', 'product_id', 'packaging', 'our_part_number']
   const fpHead = (o: any) => JSON.stringify(HEAD_KEYS.map(k => o?.[k] ?? null))
   const fpLines = (ls: any[] | null | undefined) => JSON.stringify((ls ?? []).slice().sort((a: any, b: any) => String(a.id).localeCompare(String(b.id))).map((l: any) => LINE_KEYS.map(k => l?.[k] == null ? null : String(l[k]))))
@@ -2536,6 +2568,7 @@ export default function OrdersPage() {
       sales_rep: order.sales_rep ?? 'RP',
       client_portal_visible: order.client_portal_visible ?? false,
       client_portal_name: order.client_portal_name ?? '',
+      lead_time_days: order.lead_time_days != null ? String(order.lead_time_days) : '',
       broker_cost: order.broker_cost != null ? String(order.broker_cost) : '',
       broker_commission_basis: order.broker_commission_basis || 'po_7',
       broker_commission_paid: !!order.broker_commission_paid,
@@ -2659,6 +2692,7 @@ export default function OrdersPage() {
       sales_rep: form.sales_rep || null,
       client_portal_visible: !!form.client_portal_visible,
       client_portal_name: form.client_portal_name || null,
+      lead_time_days: form.lead_time_days !== '' && !isNaN(parseInt(form.lead_time_days, 10)) ? parseInt(form.lead_time_days, 10) : null,
       broker_cost: form.broker_cost ? parseFloat(form.broker_cost) : null,
       broker_commission_basis: form.broker_commission_basis || null,
       broker_commission_status: form.broker_commission_status || 'waiting_customer',
