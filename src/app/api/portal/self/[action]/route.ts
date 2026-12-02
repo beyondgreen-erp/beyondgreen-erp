@@ -114,7 +114,7 @@ export async function GET(req: NextRequest, { params }: { params: { action: stri
 
   // Product catalog from the beyondGREEN Biotech Catalog 2026, minus anything staff hid.
   if (action === 'product-catalog') {
-    const { data } = await admin.from('portal_catalog_items').select('sku, category, name, specs, pack, image').eq('is_visible', true).order('sort').order('sku')
+    const { data } = await admin.from('portal_catalog_items').select('id, sku, category, subcategory, name, specs, pack, image').eq('is_visible', true).order('sort')
     const items = ((data || []) as any[]).map(p => ({ ...p, image_url: imageUrl(p.image) }))
     const categories = CATEGORIES.filter(c => items.some(i => i.category === c.key))
     return J({ items, categories, can_quote: !!acct.customer_id })
@@ -594,8 +594,9 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
 
   if (action === 'catalog-quote') {
     if (!acct.customer_id) return bad('Your account is still being set up. Please message us and we will quote it.', 409)
-    const sku = str(body.sku, 60)
-    const { data: prod } = await admin.from('portal_catalog_items').select('sku, category, name, specs, pack, is_visible').eq('sku', sku).maybeSingle()
+    const itemId = Number(body.id)
+    if (!Number.isFinite(itemId) || itemId <= 0) return bad('Pick a product.')
+    const { data: prod } = await admin.from('portal_catalog_items').select('id, sku, category, name, specs, pack, is_visible').eq('id', itemId).maybeSingle()
     const p = prod as any
     if (!p || !p.is_visible) return bad('That product is no longer available.', 404)
     const title = `${p.name} (${p.sku})`
@@ -762,13 +763,13 @@ async function confirmBooking(o: { id: string; acct: { email: string; name: stri
 async function staffAction(action: string, body: any, staff: string): Promise<NextResponse> {
   // Portal catalog: list, refresh from byndgrn.com, and show or hide items in every portal.
   if (action === 'staff-catalog-list') {
-    const { data } = await admin.from('portal_catalog_items').select('sku, category, name, specs, pack, image, is_visible, updated_at').order('sort').order('sku')
+    const { data } = await admin.from('portal_catalog_items').select('id, sku, category, subcategory, name, specs, pack, image, is_visible, updated_at').order('sort')
     return J({ items: ((data || []) as any[]).map(p => ({ ...p, image_url: imageUrl(p.image) })), source: CATALOG_SOURCE })
   }
   if (action === 'staff-catalog-toggle') {
-    const skus = (Array.isArray(body.skus) ? body.skus : [body.sku]).map((x: any) => str(x, 60)).filter(Boolean).slice(0, 500)
-    if (!skus.length) return bad('Nothing selected.')
-    const { error } = await admin.from('portal_catalog_items').update({ is_visible: !!body.visible, updated_at: new Date().toISOString() }).in('sku', skus)
+    const ids = (Array.isArray(body.ids) ? body.ids : [body.id]).map((x: any) => Number(x)).filter((n: number) => Number.isFinite(n) && n > 0).slice(0, 1000)
+    if (!ids.length) return bad('Nothing selected.')
+    const { error } = await admin.from('portal_catalog_items').update({ is_visible: !!body.visible, updated_at: new Date().toISOString() }).in('id', ids)
     if (error) return bad(error.message, 500)
     return J({ ok: true, by: staff })
   }
