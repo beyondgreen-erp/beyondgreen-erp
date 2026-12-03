@@ -84,15 +84,21 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, skus, weeks: Object.keys(plan).length, total: Object.values(plan).reduce((x, y) => x + y, 0), firstOrder: orderDateForAbs(firstAbs), manual })
     }
 
-    if (kind === 'history') {
-      const wb = XLSX.read(buf, { type: 'buffer', cellDates: true })
+        if (kind === 'history') {
+      // Manish's workbook has many tabs (pivots, notes) and sheets whose used range runs to the
+      // bottom of Excel. Reading all of it, blank rows included, ran past the 60 second limit and
+      // Vercel answered with a plain-text error page ("An error occurred..."), not JSON.
+      // Read only the monthly PO tabs, values only, and skip blank rows.
+      const names = XLSX.read(buf, { type: 'buffer', bookSheets: true }).SheetNames.filter(n => /\d{4}/.test(n) && !/pivot/i.test(n))
+      if (!names.length) return NextResponse.json({ error: 'No monthly tabs found. Expected the WM Ordered vs Ship report with monthly tabs (for example "Nov 2026").' }, { status: 400 })
+      const wb = XLSX.read(buf, { type: 'buffer', cellDates: true, sheets: names, cellStyles: false, cellFormula: false, cellHTML: false, cellNF: false, cellText: false } as any)
       const col: Record<Sku, number> = { '22GVS24': 9, '22GVS48': 12, '22GVF24': 15, '22GVA24': 18, '22GVA48': 21, '22GVF48': 24, '22GVK48': 27 }
       const out = new Map<string, any>()
       const today = new Date().toISOString().slice(0, 10)
       for (const name of wb.SheetNames) {
         if (!/\d{4}/.test(name) && !/pivot/i.test(name)) continue
         if (/pivot/i.test(name)) continue
-        const rows: any[][] = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, defval: null })
+                const rows: any[][] = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, defval: null, blankrows: false })
         const hdr = (rows[0] || []).map((x: any) => String(x || '').trim().toLowerCase())
         if (!hdr.includes('po#') && !hdr.includes('po #')) continue
         for (const r of rows.slice(1)) {
