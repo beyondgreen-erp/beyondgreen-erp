@@ -2,7 +2,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /**
  * beyondGREEN data room - investor / lender sign-in and document room.
- * Two factors every visit: emailed one-time code, then authenticator app code.
+ * Every visit: emailed one-time code (plus the authenticator app code when that step is switched on in the ERP).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Highlights from '@/components/dataroom/Highlights'
@@ -88,7 +88,8 @@ export default function DataRoom() {
     const r = await call('verify-code', { code })
     setBusy(false); setCode('')
     if (!r.ok) return r.restart ? restart(r.error) : setErr(r.error)
-    if (r.next === 'setup') { setSetup({ secret: r.secret, qr: r.qr }); setStep('setup') } else setStep('totp')
+    if (r.next === 'room') refresh()
+    else if (r.next === 'setup') { setSetup({ secret: r.secret, qr: r.qr }); setStep('setup') } else setStep('totp')
   }
   async function verifyTotp(e: React.FormEvent) {
     e.preventDefault(); setBusy(true); setErr('')
@@ -110,7 +111,7 @@ export default function DataRoom() {
         {err && <p className="text-[13px] text-red-600">{err}</p>}
         <button className={btn} style={{ background: G }} disabled={busy}>{busy ? 'Sending…' : 'Email me a code'}</button>
       </form>
-      <p className="mt-6 text-[12px] text-gray-500 leading-relaxed"><i className="ti ti-lock" /> Two-step sign-in every time: a code sent to your email, then a code from your authenticator app. All activity is recorded.</p>
+      <p className="mt-6 text-[12px] text-gray-500 leading-relaxed"><i className="ti ti-lock" /> {me?.require_authenticator ? 'Two-step sign-in every time: a code sent to your email, then a code from your authenticator app.' : 'A one-time code is emailed to you every time you sign in; nothing to install.'} All activity is recorded.</p>
     </Shell>
   )
 
