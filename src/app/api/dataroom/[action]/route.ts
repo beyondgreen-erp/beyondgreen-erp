@@ -201,7 +201,7 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
   if (a === 'start') {
     const email = String(body.email || '').trim().toLowerCase().slice(0, 200)
     if (!EMAIL_RE.test(email)) return json({ error: 'Enter a valid email address.' }, 400)
-    const v = await viewerByEmail(email)
+    const v = email === 'staff-preview@beyondgreenbiotech.com' ? null : await viewerByEmail(email)   // internal preview record never signs in
     const blocked = viewerBlocked(v)
     if (!v || blocked) {
       await logEvent({ viewer_id: v?.id || null, email, event: 'start_refused', details: { reason: blocked || 'not invited' } }, req)
