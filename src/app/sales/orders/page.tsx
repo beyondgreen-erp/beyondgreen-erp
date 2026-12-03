@@ -389,6 +389,26 @@ const BOM_GATE: 'warn' | 'block' = 'warn'
 /** What Inventory counts as a finished good - wider than the single 'Finished Goods' category. */
 const FINISHED_CATEGORY_VALUES = ['Finished Goods', 'Finished Products', 'Bags', 'Wraps', 'Molded Fiber']
 
+/** Work-order chips: one per production board the order is on (cutlery, straws, bags, molding). */
+function RouteChips({ routes }: { routes?: { board: string; route: string; wo_code: string | null; wo_status: string | null; target: number; made: number }[] }) {
+  if (!routes || !routes.length) return null
+  const done = (s: string | null) => ['Complete', 'Completed', 'Closed'].includes(s || '')
+  return (
+    <div className="flex flex-wrap gap-1 mt-1">
+      {routes.map((r, i) => {
+        const pct = r.target > 0 ? Math.min(100, Math.round(r.made / r.target * 100)) : 0
+        const short = r.board.replace(' Production', '')
+        return (
+          <a key={i} href={r.route} onClick={e => e.stopPropagation()} title={`${r.board}: ${r.wo_code || 'work order'} is ${r.wo_status || 'open'}${r.target ? `, ${r.made.toLocaleString()} of ${r.target.toLocaleString()} made` : ''}`}
+            className={`text-[10px] px-1.5 py-0.5 rounded border font-mono whitespace-nowrap ${done(r.wo_status) ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-indigo-500/10 text-indigo-600 border-indigo-500/20'}`}>
+            {short}: {r.wo_code || 'WO'}{r.target > 0 ? ` ${pct}%` : ''}
+          </a>
+        )
+      })}
+    </div>
+  )
+}
+
 // Statuses a user may NOT set by hand from the Sales Orders screen.
 //
 // These three are outcomes, not choices: they are reached by actually shipping an
@@ -1036,6 +1056,26 @@ function EditPanel({
   // BOM gate: which SKUs on this order are finished goods, and which of those already have a BOM.
   // Loaded when the panel opens and refreshed whenever a BOM is saved from here.
   const [fgSkus, setFgSkus] = useState<Set<string>>(new Set())
+  // Which production board will see each line's SKU. null = no board will pick it up (red warning).
+  const [routeOf, setRouteOf] = useState<Record<string, string | null>>({})
+  const lineSkus = useMemo(() => Array.from(new Set(editLines.map(l => (l.sku || '').trim().toUpperCase()).filter(Boolean))), [editLines])
+  useEffect(() => {
+    if (!open || !lineSkus.length) { setRouteOf({}); return }
+    let alive = true
+    const t = setTimeout(async () => {
+      const { data } = await sb.rpc('sku_production_route', { p_skus: lineSkus })
+      if (!alive) return
+      const m: Record<string, string | null> = {}
+      for (const r of (data || []) as any[]) m[String(r.sku).toUpperCase()] = r.route ?? null
+      setRouteOf(m)
+    }, 400)
+    return () => { alive = false; clearTimeout(t) }
+  }, [open, lineSkus, sb])
+  /** A SKU that is on the order but that no production board will ever see. Artwork and service lines are fine; finished goods are not. */
+  const lineHasNoRoute = useCallback((sku: string) => {
+    const k = (sku || '').trim().toUpperCase()
+    return !!k && k in routeOf && routeOf[k] == null && fgSkus.has(k)
+  }, [routeOf, fgSkus])
   const [bomSkus, setBomSkus] = useState<Set<string>>(new Set())
   const [bomProduct, setBomProduct] = useState<any | null>(null)
   const [bomLoading, setBomLoading] = useState(false)
@@ -1702,6 +1742,14 @@ function EditPanel({
                       <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12"/></svg>
                     </button>
                   </div>
+                  {lineHasNoRoute(line.sku) && (
+                    <div className="flex items-center gap-2 rounded-md px-2 py-1.5 bg-red-50 border border-red-200">
+                      <span className="text-red-600 text-xs shrink-0" aria-hidden>&#9888;</span>
+                      <span className="text-[11px] text-red-700 font-medium min-w-0 flex-1">
+                        No production board will see <span className="font-mono font-bold">{line.sku}</span>: it has no product type or production line on the Inventory board. Set it there (Cutlery, Bags, Molding, or production line Straw) or production never gets a work order for this line.
+                      </span>
+                    </div>
+                  )}
                   {lineNeedsBom(line.sku) && (
                     <div className="flex items-center gap-2 rounded-md px-2 py-1.5 bg-red-50 border border-red-200">
                       <span className="text-red-600 text-xs shrink-0" aria-hidden>&#9888;</span>
@@ -2018,6 +2066,19 @@ export default function OrdersPage() {
   const [columns, setColumns] = useState<{ id: string; label: string; ftype: string; position: number }[]>([])
   const [inlineErr, setInlineErr] = useState('')
   const [woMap, setWoMap] = useState<Record<string, number>>({}) // soId → wo_number
+  // Every work order raised for an order on the production boards (cutlery, molding, bags, straw).
+  // A multi-line PO (cutlery + straws + bags) shows one chip per board.
+  type Route = { board: string; board_key: string; route: string; wo_code: string | null; wo_status: string | null; target: number; made: number }
+  const [routeMap, setRouteMap] = useState<Record<string, Route[]>>({})
+  const loadRoutes = useCallback(async (ids: string[]) => {
+    if (!ids.length) { setRouteMap({}); return }
+    const out: Record<string, Route[]> = {}
+    for (let i = 0; i < ids.length; i += 200) {
+      const { data } = await sb.rpc('so_production_routes', { p_orders: ids.slice(i, i + 200) })
+      for (const r of (data || []) as any[]) (out[r.sales_order_id] ||= []).push({ board: r.board, board_key: r.board_key, route: r.route, wo_code: r.wo_code, wo_status: r.wo_status, target: Number(r.target) || 0, made: Number(r.made) || 0 })
+    }
+    setRouteMap(out)
+  }, [sb])
   const [userEmail, setUserEmail] = useState('')
   const [shipPrompt, setShipPrompt] = useState<{ id: string; number: string; customer: string; carrier: string | null } | null>(null)
   const [userRole, setUserRole] = useState('')
@@ -2089,6 +2150,7 @@ export default function OrdersPage() {
       }
       setNoPartMap(nm)
     }
+    if (o) loadRoutes((o as any[]).map(x => x.id))
     if (wo) {
       const wm: Record<string, number> = {}
       for (const r of wo as any[]) {
@@ -3106,6 +3168,7 @@ export default function OrdersPage() {
                               ◆ {noPartMap[o.id].length} part number{noPartMap[o.id].length > 1 ? 's' : ''} needed
                             </p>
                           )}
+                          <RouteChips routes={routeMap[o.id]} />
                         </div>
                         {columns.map(col => { const cf = ((o as any).custom_fields) || {}; return (
                           <input key={col.id} type={col.ftype === 'number' ? 'number' : col.ftype === 'date' ? 'date' : 'text'} value={cf[col.id] ?? ''} onClick={e => e.stopPropagation()} onChange={e => setCell(o.id, col.id, e.target.value)} onDragStart={e => e.stopPropagation()} placeholder="—"
@@ -3220,6 +3283,7 @@ export default function OrdersPage() {
                               WO-{woMap[order.id]}
                             </span>
                           )}
+                          <RouteChips routes={routeMap[order.id]} />
                         </div>
                       </td>
                       <td className="px-3 py-3.5 text-gray-500 text-xs whitespace-nowrap">{order.facility ?? order.carrier ?? '—'}</td>
