@@ -17,6 +17,8 @@ const pct = (v: number, d = 1) => `${(v * 100).toFixed(d)}%`
 const money = (v: number) => (v < 0 ? '(' : '') + '$' + Math.abs(Math.round(v)).toLocaleString() + (v < 0 ? ')' : '')
 const axisK = (v: number) => (Math.abs(v) >= 1e6 ? `$${(v / 1e6).toFixed(1)}M` : `$${Math.round(v / 1e3)}K`)
 const tipStyle = { borderRadius: 10, border: '1px solid #E3E8E5', fontSize: 12, boxShadow: '0 4px 14px rgba(0,0,0,0.06)' }
+// recharts 3 sorts legend items alphabetically by default; itemSorter={null} keeps the bar order. Labels in ink so the light-gray series stay readable.
+const legendText = (value: any) => <span style={{ color: INK }}>{value}</span>
 
 function Tile({ value, label, sub, accent }: { value: string; label: string; sub?: string; accent?: boolean }) {
   return (
@@ -95,7 +97,7 @@ export default function Highlights({ onDocuments }: { onDocuments?: () => void }
                 <XAxis dataKey="label" tick={{ fontSize: 12, fill: INK }} axisLine={{ stroke: '#B8BEC6' }} tickLine={false} />
                 <YAxis tickFormatter={axisK} tick={{ fontSize: 11, fill: GRAY }} axisLine={false} tickLine={false} width={52} />
                 <Tooltip formatter={(v: any, n: any) => [money(Number(v)), String(n)]} contentStyle={tipStyle} cursor={{ fill: '#F3FAF4' }} />
-                <Legend wrapperStyle={{ fontSize: 11.5 }} />
+                <Legend wrapperStyle={{ fontSize: 11.5 }} itemSorter={null} formatter={legendText} />
                 <Bar name="Downside" dataKey="downside" fill={G1} radius={[5, 5, 0, 0]} maxBarSize={30} />
                 <Bar name="Mid" dataKey="mid" fill={GREEN} radius={[5, 5, 0, 0]} maxBarSize={30}>
                   <LabelList dataKey="mid" position="top" formatter={(v: any) => M(Number(v), 1)} style={{ fontSize: 11, fill: INK, fontWeight: 700 }} />
@@ -172,7 +174,7 @@ export default function Highlights({ onDocuments }: { onDocuments?: () => void }
                 <XAxis dataKey="label" tick={{ fontSize: 12, fill: INK }} axisLine={{ stroke: '#B8BEC6' }} tickLine={false} />
                 <YAxis tickFormatter={axisK} tick={{ fontSize: 11, fill: GRAY }} axisLine={false} tickLine={false} width={52} />
                 <Tooltip formatter={(v: any, n: any) => [money(Number(v)), String(n)]} contentStyle={tipStyle} cursor={{ fill: '#F3FAF4' }} />
-                <Legend wrapperStyle={{ fontSize: 11.5 }} />
+                <Legend wrapperStyle={{ fontSize: 11.5 }} itemSorter={null} formatter={legendText} />
                 <Bar name="Paid-in capital" dataKey="paid_in" fill={GREEN} radius={[5, 5, 0, 0]} maxBarSize={26} />
                 <Bar name="Fixed assets at cost" dataKey="fixed" fill={G1} radius={[5, 5, 0, 0]} maxBarSize={26} />
                 <Bar name="Accumulated deficit" dataKey="deficit" fill={G2} radius={[5, 5, 0, 0]} maxBarSize={26} />
