@@ -6,10 +6,11 @@
  * POST { action: 'ship', id, carrier, tracking_number, lines: [{ move_id, qty }] }   mark shipped + tell Odoo
  * POST { action: 'retry', id }                            resend a shipment Odoo did not accept
  * POST { action: 'report_setting', report_enabled, report_target }   daily report email on/off (Rudy only)
+ * POST { action: 'live_writes', enabled }                 send shipments back to live Odoo on/off (Rudy only)
  */
 import { NextRequest, NextResponse } from 'next/server'
 import { createSupabaseServerClient } from '@/lib/supabase'
-import { odooCall, odooInfo, odooTarget } from '@/lib/odoo'
+import { odooCall, odooInfo, odooTarget, loadOdooWriteSetting } from '@/lib/odoo'
 import { createSupabaseAdminClient } from '@/lib/supabaseAdmin'
 import { pullOdooOrders, pushShipment } from '@/lib/odooOrders'
 
@@ -21,6 +22,7 @@ export async function GET(req: NextRequest) {
   const sb = await createSupabaseServerClient()
   const { data: u } = await sb.auth.getUser()
   if (!u.user) return json({ error: 'Sign in first' }, 401)
+  await loadOdooWriteSetting(createSupabaseAdminClient())
   const q = req.nextUrl.searchParams
   const action = q.get('action') || 'ping'
   const t = odooTarget(q.get('target'))
@@ -59,7 +61,16 @@ export async function POST(req: NextRequest) {
   if (!STAFF.includes(email.split('@')[1] || '')) return json({ error: 'Staff only' }, 403)
   const b = await req.json().catch(() => ({}))
   const admin = createSupabaseAdminClient()
+  await loadOdooWriteSetting(admin)
   try {
+    if (b.action === 'live_writes') {
+      // Sending shipments back to the live Odoo store is Rudy's call only.
+      if (email !== 'rudyp@beyondgreenbiotech.com') return json({ error: 'Only Rudy can turn live Odoo writes on or off' }, 403)
+      if (typeof b.enabled !== 'boolean') return json({ error: 'enabled must be true or false' }, 400)
+      const { error } = await admin.from('odoo_sync_settings').update({ live_writes_enabled: b.enabled, updated_by: email, updated_at: new Date().toISOString() }).eq('id', 1)
+      if (error) return json({ error: error.message }, 500)
+      return json({ ok: true, live_writes_enabled: await loadOdooWriteSetting(admin) })
+    }
     if (b.action === 'pull') {
       const res = await pullOdooOrders(admin, odooTarget(b.target))
       return json({ ok: true, ...res })
