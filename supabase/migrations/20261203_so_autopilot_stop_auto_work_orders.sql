@@ -1,0 +1,4 @@
+-- Dec 3, 2026: the system no longer raises work orders on its own (applied live via Supabase MCP).
+-- so_autopilot_shortages now only raises purchase requests; work orders are created by the team
+-- on the production boards. WO 407 cancelled as a duplicate of WO 429 (STR-31860).
+-- Full function body: see live database (public.so_autopilot_shortages).
