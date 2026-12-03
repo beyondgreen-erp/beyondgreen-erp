@@ -176,9 +176,10 @@ export async function pushShipment(sb: SupabaseClient, id: string) {
       body: `Shipped by beyondGREEN on ${shipDate}. Carrier: ${o.carrier || 'n/a'}. Tracking: ${o.tracking_number || 'n/a'}. Shipped: ${qtyText}.`,
     }, [o.picking_id])
 
+    // skip_sms stops the live store's "send SMS to customer?" pop-up from blocking the validate.
     // skip_backorder validates without the wizard; the delivery is left out of picking_ids_not_to_backorder,
     // so a short shipment makes Odoo open a backorder for what is still owed.
-    await odooCall(target, 'stock.picking', 'button_validate', { context: { skip_backorder: true, picking_ids_not_to_backorder: [] } }, [o.picking_id])
+    await odooCall(target, 'stock.picking', 'button_validate', { context: { skip_backorder: true, skip_sms: true, picking_ids_not_to_backorder: [] } }, [o.picking_id])
 
     const after: any[] = await odooCall(target, 'stock.picking', 'read', { fields: ['state'] }, [o.picking_id])
     const st = after?.[0]?.state
