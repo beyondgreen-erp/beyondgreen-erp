@@ -218,12 +218,12 @@ function People({ d, reload, flash }: { d: any; reload: () => void; flash: (m: s
     const r = await post('preview', { id: v.id })
     if (r.ok) { setPreview(v.name || v.email); window.open('/dataroom', '_blank') } else flash(r.error)
   }
-  const status = (v: any) => !v.is_active ? ['Access off', 'bg-gray-100 text-gray-600'] : v.expires_at && new Date(v.expires_at) < new Date() ? ['Expired', 'bg-gray-100 text-gray-600'] : v.locked_until && new Date(v.locked_until) > new Date() ? ['Locked', 'bg-red-50 text-red-700'] : !v.invited_at ? ['Not invited yet', 'bg-amber-50 text-amber-800'] : !v.totp_enabled_at ? ['Invited, not signed in', 'bg-amber-50 text-amber-800'] : ['Active', 'bg-emerald-50 text-emerald-700']
+  const status = (v: any) => !v.is_active ? ['Access off', 'bg-gray-100 text-gray-600'] : v.expires_at && new Date(v.expires_at) < new Date() ? ['Expired', 'bg-gray-100 text-gray-600'] : v.locked_until && new Date(v.locked_until) > new Date() ? ['Locked', 'bg-red-50 text-red-700'] : !v.invited_at ? ['Not invited yet: press Send invite', 'bg-amber-50 text-amber-800'] : !v.totp_enabled_at ? ['Invited, not signed in', 'bg-amber-50 text-amber-800'] : ['Active', 'bg-emerald-50 text-emerald-700']
   const folderNames = (ids: string[] | null) => !ids || !ids.length ? 'All folders' : ids.map(id => d.folders.find((f: any) => f.id === id)?.name).filter(Boolean).join(', ')
   return (
     <div className={card}>
       <div className="flex items-center justify-between px-4 py-3 border-b border-[#EEF0F4]">
-        <p className="text-[13px] text-gray-600">Only people listed here can get a sign-in code. Adding someone does not email them; use <b>Send invite</b> when you are ready.</p>
+        <p className="text-[13px] text-gray-600">Only people listed here can get a sign-in code. <b>Add person</b> emails the invitation in the same step unless you untick it; <b>Send invite</b> on a row sends it again.</p>
         <button onClick={() => setEdit({ kind: 'Investor', can_download: true })} className="h-9 px-4 rounded-lg text-white text-[13px] font-semibold" style={{ background: G }}><i className="ti ti-user-plus mr-1" />Add person</button>
       </div>
       {preview && <p className="px-4 py-2 text-[12.5px] bg-amber-50 text-amber-900">Preview as {preview} opened in a new tab (staff preview, read-only, logged).</p>}
@@ -282,9 +282,18 @@ function Menu({ items }: { items: [string, () => void][] }) {
 function ViewerModal({ v, folders, onClose, onSaved, flash }: any) {
   const [x, setX] = useState({ email: v.email || '', name: v.name || '', company: v.company || '', kind: v.kind || 'Investor', folder_ids: (v.folder_ids || []) as string[], can_download: v.can_download !== false, expires_at: v.expires_at ? String(v.expires_at).slice(0, 10) : '', notes: v.notes || '' })
   const [all, setAll] = useState(!v.folder_ids || !v.folder_ids.length)
+  const [inviteNow, setInviteNow] = useState(!v.id)   // new people: email the invitation in the same step
+  const [busy, setBusy] = useState(false)
   async function save() {
+    setBusy(true)
     const r = await post('viewer-save', { id: v.id, ...x, folder_ids: all ? [] : x.folder_ids, expires_at: x.expires_at ? x.expires_at + 'T23:59:59' : null })
-    if (r.ok) { flash(v.id ? 'Saved' : 'Added. Use Send invite when you are ready.'); onSaved() } else flash(r.error)
+    if (!r.ok) { setBusy(false); flash(r.error); return }
+    if (!v.id && inviteNow && r.id) {
+      const i = await post('viewer-invite', { id: r.id })
+      flash(i.ok ? 'Added and invitation emailed to ' + x.email.trim() : 'Added, but the invitation email could not be sent. Use Send invite on their row to try again.')
+    } else flash(v.id ? 'Saved' : 'Added. Nothing has been emailed yet; use Send invite on their row when you are ready.')
+    setBusy(false)
+    onSaved()
   }
   const toggle = (id: string) => setX({ ...x, folder_ids: x.folder_ids.includes(id) ? x.folder_ids.filter(i => i !== id) : [...x.folder_ids, id] })
   return (
@@ -302,7 +311,8 @@ function ViewerModal({ v, folders, onClose, onSaved, flash }: any) {
       {!all && <div className="ml-6 mt-1 max-h-40 overflow-y-auto border border-[#EEF0F4] rounded-lg p-2">{folders.length === 0 ? <p className="text-[12px] text-gray-500">Create folders on the Documents tab first.</p> : folders.map((f: any) => <label key={f.id} className="flex items-center gap-2 text-[13px] py-0.5"><input type="checkbox" checked={x.folder_ids.includes(f.id)} onChange={() => toggle(f.id)} />{f.name}</label>)}</div>}
       <label className="flex items-center gap-2 text-[13px] mt-4"><input type="checkbox" checked={x.can_download} onChange={e => setX({ ...x, can_download: e.target.checked })} />Allow downloads (only on files set to View + download)</label>
       <label className="block text-[13px] font-semibold mt-4">Private note (staff only)<textarea className={inp + ' mt-1 h-16 py-2'} value={x.notes} onChange={e => setX({ ...x, notes: e.target.value })} /></label>
-      <div className="flex justify-end mt-5"><button onClick={save} disabled={!x.email.includes('@') || (!all && !x.folder_ids.length)} className="h-10 px-5 rounded-lg text-white text-[14px] font-semibold disabled:opacity-50" style={{ background: G }}>{v.id ? 'Save' : 'Add person'}</button></div>
+      {!v.id && <label className="flex items-start gap-2 text-[13px] mt-4 p-3 rounded-lg bg-[#F3FAF4] border border-[#D7EBDD]"><input type="checkbox" className="mt-0.5" checked={inviteNow} onChange={e => setInviteNow(e.target.checked)} /><span><b>Email the invitation now</b><span className="block text-[12px] text-gray-600">Sends the sign-in instructions and the data room link as soon as you add them. Untick to add them quietly and send the invite later from their row.</span></span></label>}
+      <div className="flex justify-end mt-5"><button onClick={save} disabled={busy || !x.email.includes('@') || (!all && !x.folder_ids.length)} className="h-10 px-5 rounded-lg text-white text-[14px] font-semibold disabled:opacity-50" style={{ background: G }}>{busy ? 'Working...' : v.id ? 'Save' : inviteNow ? 'Add and send invite' : 'Add person'}</button></div>
     </Modal>
   )
 }
