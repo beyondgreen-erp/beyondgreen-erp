@@ -61,7 +61,7 @@ export default function DataRoomAdmin() {
       <div className="flex flex-wrap items-end justify-between gap-3 mb-5">
         <div>
           <h1 className="text-[22px] font-bold flex items-center gap-2"><i className="ti ti-shield-lock" style={{ color: G }} />Data Room</h1>
-          <p className="text-[13px] text-gray-500">Investors and lenders sign in at <a href={VIEWER_URL} target="_blank" rel="noreferrer" className="underline">{VIEWER_URL.replace('https://', '')}</a> with an emailed code plus an authenticator app, every time.</p>
+          <p className="text-[13px] text-gray-500">Investors and lenders sign in at <a href={VIEWER_URL} target="_blank" rel="noreferrer" className="underline">{VIEWER_URL.replace('https://', '')}</a> {d.settings.require_authenticator ? ' with an emailed code plus an authenticator app, every time.' : ' with a one-time code emailed to them, every time.'}</p>
         </div>
         <div className="grid grid-cols-4 gap-2 text-center">
           {[['Documents', d.files.length], ['People with access', active.length], ['Views', d.files.reduce((t: number, f: any) => t + f.stats.views, 0)], ['Downloads', d.files.reduce((t: number, f: any) => t + f.stats.downloads, 0)]].map(([l, n]) => (
@@ -218,7 +218,7 @@ function People({ d, reload, flash }: { d: any; reload: () => void; flash: (m: s
     const r = await post('preview', { id: v.id })
     if (r.ok) { setPreview(v.name || v.email); window.open('/dataroom', '_blank') } else flash(r.error)
   }
-  const status = (v: any) => !v.is_active ? ['Access off', 'bg-gray-100 text-gray-600'] : v.expires_at && new Date(v.expires_at) < new Date() ? ['Expired', 'bg-gray-100 text-gray-600'] : v.locked_until && new Date(v.locked_until) > new Date() ? ['Locked', 'bg-red-50 text-red-700'] : !v.invited_at ? ['Not invited yet: press Send invite', 'bg-amber-50 text-amber-800'] : !v.totp_enabled_at ? ['Invited, not signed in', 'bg-amber-50 text-amber-800'] : ['Active', 'bg-emerald-50 text-emerald-700']
+  const status = (v: any) => !v.is_active ? ['Access off', 'bg-gray-100 text-gray-600'] : v.expires_at && new Date(v.expires_at) < new Date() ? ['Expired', 'bg-gray-100 text-gray-600'] : v.locked_until && new Date(v.locked_until) > new Date() ? ['Locked', 'bg-red-50 text-red-700'] : !v.invited_at ? ['Not invited yet: press Send invite', 'bg-amber-50 text-amber-800'] : !v.last_login_at ? ['Invited, not signed in', 'bg-amber-50 text-amber-800'] : ['Active', 'bg-emerald-50 text-emerald-700']
   const folderNames = (ids: string[] | null) => !ids || !ids.length ? 'All folders' : ids.map(id => d.folders.find((f: any) => f.id === id)?.name).filter(Boolean).join(', ')
   return (
     <div className={card}>
@@ -229,7 +229,7 @@ function People({ d, reload, flash }: { d: any; reload: () => void; flash: (m: s
       {preview && <p className="px-4 py-2 text-[12.5px] bg-amber-50 text-amber-900">Preview as {preview} opened in a new tab (staff preview, read-only, logged).</p>}
       {d.viewers.length === 0 ? <p className="p-10 text-center text-sm text-gray-500">No one has access yet.</p> : (
         <div className="overflow-x-auto"><table className="w-full min-w-[1100px]">
-          <thead><tr><th className={th}>Person</th><th className={th}>Status</th><th className={th}>Can see</th><th className={th}>Authenticator</th><th className={th}>NDA</th><th className={th}>Last sign-in</th><th className={th}>Views / downloads</th><th className={th}></th></tr></thead>
+          <thead><tr><th className={th}>Person</th><th className={th}>Status</th><th className={th}>Can see</th>{d.settings.require_authenticator && <th className={th}>Authenticator</th>}<th className={th}>NDA</th><th className={th}>Last sign-in</th><th className={th}>Views / downloads</th><th className={th}></th></tr></thead>
           <tbody>{d.viewers.map((v: any) => {
             const [s, cls] = status(v)
             return (
@@ -237,7 +237,7 @@ function People({ d, reload, flash }: { d: any; reload: () => void; flash: (m: s
                 <td className={td}><p className="font-semibold">{v.name || v.email}</p><p className="text-[11.5px] text-gray-500">{v.email}{v.company ? ' · ' + v.company : ''} · {v.kind}</p>{v.expires_at && <p className="text-[11.5px] text-gray-500">Access ends {when(v.expires_at)}</p>}</td>
                 <td className={td}><span className={`px-2 py-0.5 rounded-full text-[11.5px] font-semibold ${cls}`}>{s}</span>{v.invited_at && <p className="text-[11px] text-gray-500 mt-1">Invited {when(v.invited_at)}</p>}</td>
                 <td className={td}><p className="text-[12.5px]">{folderNames(v.folder_ids)}</p><p className="text-[11.5px] text-gray-500">{v.can_download ? 'Downloads allowed where the file allows' : 'View only, no downloads'}</p></td>
-                <td className={td}>{v.totp_enabled_at ? <span className="text-emerald-700 text-[12.5px]"><i className="ti ti-check" /> Set up {when(v.totp_enabled_at)}</span> : <span className="text-gray-400 text-[12.5px]">Not yet</span>}</td>
+                {d.settings.require_authenticator && <td className={td}>{v.totp_enabled_at ? <span className="text-emerald-700 text-[12.5px]"><i className="ti ti-check" /> Set up {when(v.totp_enabled_at)}</span> : <span className="text-gray-400 text-[12.5px]">Not yet</span>}</td>}
                 <td className={td}>{v.nda_accepted_at ? <span className={v.nda_current ? 'text-emerald-700 text-[12.5px]' : 'text-amber-700 text-[12.5px]'}>{v.nda_current ? 'Accepted' : 'Old version'} {when(v.nda_accepted_at)}<span className="block text-[11px] text-gray-500">Signed as {v.nda_name}</span><a href={`/api/dr-admin/nda-pdf?id=${v.id}`} target="_blank" rel="noreferrer" className="block text-[11.5px] font-semibold underline" style={{ color: G }}>Signed NDA (PDF)</a></span> : <span className="text-gray-400 text-[12.5px]">Not yet</span>}</td>
                 <td className={td}>{when(v.last_login_at)}<span className="block text-[11px] text-gray-500">{v.stats.logins} sign-ins</span></td>
                 <td className={td}>{v.stats.views} / {v.stats.downloads}</td>
@@ -248,7 +248,7 @@ function People({ d, reload, flash }: { d: any; reload: () => void; flash: (m: s
                     ['Edit access', () => setEdit(v)],
                     ['Preview as this person', () => doPreview(v)],
                     ...(v.locked_until && new Date(v.locked_until) > new Date() ? [['Unlock', () => act('viewer-unlock', v, 'Unlocked')] as [string, () => void]] : []),
-                    ['Reset authenticator', () => act('viewer-reset-2fa', v, 'Authenticator reset. They set it up again at next sign-in.', `Reset the authenticator for ${v.email}? Use this if they lost their phone. They will scan a new QR code at next sign-in.`)],
+                    ...(d.settings.require_authenticator ? [['Reset authenticator', () => act('viewer-reset-2fa', v, 'Authenticator reset. They set it up again at next sign-in.', `Reset the authenticator for ${v.email}? Use this if they lost their phone. They will scan a new QR code at next sign-in.`)] as [string, () => void]] : []),
                     ['Sign them out everywhere', () => act('viewer-end-sessions', v, 'All their sessions ended')],
                     v.is_active ? ['Turn off access', () => act('viewer-revoke', v, 'Access turned off', `Turn off access for ${v.email}? They are signed out immediately.`)] : ['Turn access back on', () => act('viewer-restore', v, 'Access restored')],
                   ]} />
@@ -361,11 +361,12 @@ function Activity({ d }: { d: any }) {
 function Settings({ d, reload, flash }: { d: any; reload: () => void; flash: (m: string) => void }) {
   const [name, setName] = useState(d.settings.room_name)
   const [nda, setNda] = useState(d.settings.nda_text)
+  const [reqAuth, setReqAuth] = useState(!!d.settings.require_authenticator)
   const [mgr, setMgr] = useState('')
   async function save() {
     const changed = nda.trim() !== d.settings.nda_text.trim()
     if (changed && !confirm('The NDA text changed. Everyone will be asked to accept the new version at their next sign-in. Continue?')) return
-    const r = await post('settings-save', { room_name: name, nda_text: nda })
+    const r = await post('settings-save', { room_name: name, nda_text: nda, require_authenticator: reqAuth })
     if (r.ok) { flash(changed ? `Saved. NDA is now version ${r.nda_version}.` : 'Saved'); reload() } else flash(r.error)
   }
   async function addMgr() { const r = await post('admin-add', { email: mgr }); if (r.ok) { flash('Added as a data room manager'); setMgr('') } else flash(r.error) }
@@ -373,6 +374,11 @@ function Settings({ d, reload, flash }: { d: any; reload: () => void; flash: (m:
     <div className="grid lg:grid-cols-[1fr_340px] gap-5 items-start">
       <div className={`${card} p-5`}>
         <label className="block text-[13px] font-semibold mb-4">Data room name<input className={inp + ' mt-1'} value={name} onChange={e => setName(e.target.value)} /></label>
+        <div className="mb-4 p-3 rounded-lg border border-[#E4E6EE] bg-[#FAFBFA]">
+          <p className="text-[13px] font-semibold">How people sign in</p>
+          <label className="flex items-start gap-2 text-[13px] mt-2"><input type="radio" className="mt-0.5" checked={!reqAuth} onChange={() => setReqAuth(false)} /><span><b>Emailed code only</b><span className="block text-[12px] text-gray-600">A one-time code to their email every visit. Nothing to install. Fastest for lenders and investors.</span></span></label>
+          <label className="flex items-start gap-2 text-[13px] mt-2"><input type="radio" className="mt-0.5" checked={reqAuth} onChange={() => setReqAuth(true)} /><span><b>Emailed code plus authenticator app</b><span className="block text-[12px] text-gray-600">Adds a Google or Microsoft Authenticator code after the emailed code. Stronger, but people must set up the app at first sign-in.</span></span></label>
+        </div>
         <label className="block text-[13px] font-semibold">Confidentiality terms (NDA) viewers must accept <span className="font-normal text-gray-500">· version {d.settings.nda_version}</span>
           <textarea className="w-full border border-[#E4E6EE] rounded-lg p-3 text-[13px] leading-relaxed mt-1 h-[420px] font-mono" value={nda} onChange={e => setNda(e.target.value)} /></label>
         <p className="text-[12px] text-gray-500 mt-2">This is a starting template. Please have your attorney review it. If you change it, everyone re-accepts the new version.</p>
@@ -388,7 +394,7 @@ function Settings({ d, reload, flash }: { d: any; reload: () => void; flash: (m:
           <h3 className="font-semibold text-[14px] text-gray-900 mb-2">How it is protected</h3>
           <ul className="list-disc pl-4 space-y-1">
             <li>Invite only. Unknown emails get no code and no hint they are unknown.</li>
-            <li>Every sign-in: a one-time code emailed to them (10 minutes), then their authenticator app code.</li>
+            <li>Every sign-in: a one-time code emailed to them (10 minutes){d.settings.require_authenticator ? ', then their authenticator app code' : ''}. Only an invited address gets a code.</li>
             <li>8 wrong codes lock the account for 30 minutes and email you.</li>
             <li>Sessions end after 30 minutes idle or 8 hours total.</li>
             <li>Files sit in a private store. Each open uses a link that dies in 60 seconds.</li>
