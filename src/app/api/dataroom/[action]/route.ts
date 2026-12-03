@@ -1,8 +1,9 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /**
- * Data room - investor / lender side. Two factors on every sign-in:
+ * Data room - investor / lender side. Sign-in:
  *   1. start        email -> a 6-digit code is emailed (only if the address was invited)
- *   2. verify-code  emailed code -> stage "totp"
+ *   2. verify-code  emailed code -> stage "full" (email code only, the default), or stage "totp" when the
+ *                   authenticator step is switched on in NDA & settings
  *   3. verify-totp  authenticator code (first time: scan the QR, then confirm) -> stage "full"
  * Then: nda-accept (first time, and again whenever the NDA text changes), room, file (view/download).
  */
@@ -35,7 +36,7 @@ async function issueCode(v: Viewer, req: NextRequest) {
   const st = await settings()
   const html = emailShell('Your sign-in code', `<p style="font-size:14px;line-height:1.6;margin:0 0 14px">Hi ${esc((v.name || '').split(' ')[0] || 'there')}, use this code to sign in to the ${esc(st.room_name)}:</p>
 <p style="font-size:32px;font-weight:800;letter-spacing:8px;margin:0 0 14px;color:#0b3d24">${code}</p>
-<p style="font-size:13px;line-height:1.6;margin:0 0 6px;color:#4b5a51">It expires in ${CODE_MIN} minutes and works once. After it, you will also enter the code from your authenticator app.</p>
+<p style="font-size:13px;line-height:1.6;margin:0 0 6px;color:#4b5a51">It expires in ${CODE_MIN} minutes and works once.${st.require_authenticator ? ' After it, you will also enter the code from your authenticator app.' : ''}</p>
 <p style="font-size:12px;line-height:1.6;margin:0;color:#7b877f">Requested from IP ${esc(ipOf(req) || 'unknown')}.</p>`)
   return sendMail([v.email], `${code} is your beyondGREEN data room code`, html)
 }
@@ -106,11 +107,19 @@ export async function GET(req: NextRequest, { params }: { params: { action: stri
 
   if (a === 'me') {
     const st = await settings()
-    if (!sess) return json({ stage: 'signed-out', room_name: st.room_name })
+    if (!sess) return json({ stage: 'signed-out', room_name: st.room_name, require_authenticator: st.require_authenticator })
     const { s, v } = sess
+    if (!st.require_authenticator && (s.stage === 'totp' || s.stage === 'totp_setup')) {
+      // Their emailed code was already verified; the authenticator step no longer applies.
+      const now = new Date()
+      await db().from('dr_sessions').update({ stage: 'full', pending_totp_enc: null, last_seen_at: now.toISOString(), expires_at: new Date(now.getTime() + MAX_HOURS * 3600000).toISOString() }).eq('id', s.id)
+      await db().from('dr_viewers').update({ failed_count: 0, locked_until: null, last_login_at: now.toISOString() }).eq('id', v.id)
+      await logEvent({ viewer_id: v.id, email: v.email, event: 'login', details: { email_code_only: true } }, req)
+      s.stage = 'full'
+    }
     const needNda = !s.preview_by && (!v.nda_accepted_at || (v.nda_version || 0) < st.nda_version)
     return json({
-      stage: s.stage, preview: !!s.preview_by, room_name: st.room_name,
+      stage: s.stage, preview: !!s.preview_by, room_name: st.room_name, require_authenticator: st.require_authenticator,
       viewer: { name: v.name, email: v.email, company: v.company },
       totp_enrolled: !!v.totp_enabled_at,
       nda_required: s.stage === 'full' && needNda, nda_text: s.stage === 'full' && needNda ? st.nda_text : null, nda_version: st.nda_version,
@@ -244,6 +253,19 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
       return json({ error: locked ? 'Too many wrong codes. Access is locked for 30 minutes.' : 'That code is not right. Please check the email and try again.', restart: locked }, 400)
     }
     await db().from('dr_codes').update({ used_at: new Date().toISOString() }).eq('id', cc.id)
+    const st = await settings()
+    if (!st.require_authenticator) {
+      // Email code only: the verified code is the sign-in.
+      const now = new Date()
+      const first = !v.last_login_at
+      await db().from('dr_viewers').update({ failed_count: 0, locked_until: null, last_login_at: now.toISOString() }).eq('id', v.id)
+      await db().from('dr_sessions').update({ stage: 'full', pending_totp_enc: null, last_seen_at: now.toISOString(), expires_at: new Date(now.getTime() + MAX_HOURS * 3600000).toISOString() }).eq('id', s.id)
+      await logEvent({ viewer_id: v.id, email: v.email, event: 'login', details: { email_code_only: true } }, req)
+      if (first) {
+        await sendMail([ALERT_TO], `Data room: first sign-in by ${v.name || v.email}`, emailShell('First sign-in', `<p style="font-size:14px;line-height:1.6;margin:0"><b>${esc(v.name || v.email)}</b>${v.company ? ' (' + esc(v.company) + ')' : ''} signed in to the data room for the first time. IP: ${esc(ipOf(req) || 'unknown')}.</p>`))
+      }
+      return json({ ok: true, next: 'room' })
+    }
     if (v.totp_enabled_at && v.totp_secret_enc) {
       await db().from('dr_sessions').update({ stage: 'totp' }).eq('id', s.id)
       await logEvent({ viewer_id: v.id, email: v.email, event: 'email_code_ok' }, req)
