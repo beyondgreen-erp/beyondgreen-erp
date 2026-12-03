@@ -263,7 +263,7 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
       const first = esc((vv.name || '').split(' ')[0] || 'there')
       const html = emailShell(`You have access to the ${st.room_name}`, `<p style="font-size:14px;line-height:1.6;margin:0 0 12px">Hi ${first}, beyondGREEN biotech has given you secure access to its data room${vv.company ? ' for ' + esc(vv.company) : ''}.</p>
 <p style="font-size:14px;line-height:1.6;margin:0 0 6px"><b>How sign-in works (every visit):</b></p>
-<ol style="font-size:14px;line-height:1.7;margin:0 0 14px;padding-left:20px"><li>Enter this email address. We email you a one-time code.</li><li>Enter the code from your authenticator app (Google Authenticator, Microsoft Authenticator, Authy or 1Password). The first time, you scan a QR code to set it up.</li><li>The first time, you also accept the confidentiality terms.</li></ol>
+<ol style="font-size:14px;line-height:1.7;margin:0 0 14px;padding-left:20px"><li>Enter this email address. We email you a one-time code.</li>${st.require_authenticator ? '<li>Enter the code from your authenticator app (Google Authenticator, Microsoft Authenticator, Authy or 1Password). The first time, you scan a QR code to set it up.</li>' : '<li>Enter the code. That is all; there is nothing to install.</li>'}<li>The first time, you also accept the confidentiality terms.</li></ol>
 <table role="presentation" cellpadding="0" cellspacing="0" style="margin:18px 0"><tr><td style="border-radius:999px;background:#0b8a4f"><a href="${DR_URL}" style="display:inline-block;padding:13px 28px;color:#fff;text-decoration:none;font-size:15px;font-weight:700">Open the data room &rarr;</a></td></tr></table>
 <p style="font-size:12.5px;line-height:1.6;margin:0;color:#6b7a71">Access is personal to you. Every view and download is recorded, and documents carry a watermark with your name and email.${vv.expires_at ? ' Your access ends on ' + esc(new Date(vv.expires_at).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })) + '.' : ''}</p>`)
       const ok = await sendMail([vv.email], `Your access to the ${st.room_name}`, html)
@@ -313,13 +313,15 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
     const name = str(b.room_name, 120) || st.room_name
     const nda = String(b.nda_text ?? st.nda_text).slice(0, 20000)
     const changed = nda.trim() !== st.nda_text.trim()
+    const requireAuth = typeof b.require_authenticator === 'boolean' ? b.require_authenticator : st.require_authenticator
     const now = new Date().toISOString()
     await db().from('dr_settings').upsert([
       { key: 'room_name', value: name, updated_by: me, updated_at: now },
       { key: 'nda_text', value: nda, updated_by: me, updated_at: now },
       { key: 'nda_version', value: changed ? st.nda_version + 1 : st.nda_version, updated_by: me, updated_at: now },
+      { key: 'require_authenticator', value: requireAuth ? 'on' : 'off', updated_by: me, updated_at: now },
     ])
-    await audit(me, 'settings_saved', { room_name: name, nda_changed: changed, nda_version: changed ? st.nda_version + 1 : st.nda_version }, req)
+    await audit(me, 'settings_saved', { room_name: name, nda_changed: changed, nda_version: changed ? st.nda_version + 1 : st.nda_version, require_authenticator: requireAuth }, req)
     return json({ ok: true, nda_version: changed ? st.nda_version + 1 : st.nda_version })
   }
 
