@@ -113,6 +113,7 @@ function Docs({ d, reload, flash }: { d: any; reload: () => void; flash: (m: str
     flash(`${n} file${n === 1 ? '' : 's'} added${dl ? ' (download allowed)' : ' (view only)'}.`); reload()
   }
   async function patch(id: string, p: any, m?: string) { const r = await post('file-update', { id, ...p }); if (r.ok) { if (m) flash(m); reload() } else flash(r.error) }
+  async function previewSample() { const r = await post('preview', { sample: true }); if (r.ok) { flash('Opening the investor view in a new tab (staff preview, logged).'); window.open('/dataroom', '_blank') } else flash(r.error || 'Could not start the preview') }
 
   const tree = (parent: string, depth: number): React.ReactNode => (byParent[parent] || []).map((f: any) => (
     <div key={f.id}>
@@ -138,6 +139,7 @@ function Docs({ d, reload, flash }: { d: any; reload: () => void; flash: (m: str
           <div className="flex items-center gap-3">
             <label className="text-[12.5px] text-gray-600 flex items-center gap-1.5"><input type="checkbox" checked={dl} onChange={e => setDl(e.target.checked)} />Allow download for new uploads</label>
             <input ref={pick} type="file" multiple className="hidden" onChange={e => upload(e.target.files)} />
+            <button onClick={previewSample} title="Open the room exactly as an invited investor sees it, without creating or inviting anyone" className="h-9 px-4 rounded-lg border border-[#D7DED9] bg-white text-[13px] font-semibold text-[#037f4c]"><i className="ti ti-eye mr-1" />Preview as investor</button>
             <button disabled={!!busy} onClick={() => pick.current?.click()} className="h-9 px-4 rounded-lg text-white text-[13px] font-semibold disabled:opacity-50" style={{ background: G }}><i className="ti ti-upload mr-1" />{busy || 'Upload files'}</button>
           </div>
         </div>
