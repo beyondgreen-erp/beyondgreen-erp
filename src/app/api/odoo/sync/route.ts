@@ -13,7 +13,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createSupabaseServerClient } from '@/lib/supabase'
 import { createSupabaseAdminClient } from '@/lib/supabaseAdmin'
-import { odooInfo, type OdooTarget } from '@/lib/odoo'
+import { odooInfo, loadOdooWriteSetting, type OdooTarget } from '@/lib/odoo'
 import { runOdooSync, sendReport } from '@/lib/odooSync'
 
 export const dynamic = 'force-dynamic'
@@ -42,6 +42,7 @@ export async function GET(req: NextRequest) {
   if (test && staff !== 'rudyp@beyondgreenbiotech.com') return NextResponse.json({ error: 'Only Rudy can send a test to the customer' }, { status: 403 })
   const split = (s: string) => String(s || '').split(',').map(x => x.trim()).filter(Boolean)
   const admin = createSupabaseAdminClient()
+  await loadOdooWriteSetting(admin)
   const { data: settings } = await admin.from('odoo_sync_settings').select('*').eq('id', 1).maybeSingle()
   const out: any = { ok: true, targets: {} }
   for (const target of ['test', 'live'] as OdooTarget[]) {

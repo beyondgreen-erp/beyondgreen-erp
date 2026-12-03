@@ -3,7 +3,7 @@
  * Odoo client for customer Odoo databases (first: Civil Doody, Odoo saas~19).
  * Two targets:
  *   test = civildoody-workflow-testing.odoo.com (key ODOO_TEST_API_KEY) — DEFAULT, writes allowed
- *   live = civildoody.odoo.com (key ODOO_API_KEY) — read-only unless ODOO_WRITE_ENABLED = "1"
+ *   live = civildoody.odoo.com (key ODOO_API_KEY) — read-only unless ODOO_WRITE_ENABLED = "1" or the ERP live-writes switch is on
  * Uses the Odoo 19 JSON-2 API (POST /json/2/<model>/<method>, Bearer API key), falling back to JSON-RPC.
  * Keys live only in Vercel env, never in the DB or the browser.
  */
@@ -15,7 +15,17 @@ const T = {
 export const ODOO_LOGIN = process.env.ODOO_LOGIN || 'rudyp@beyondgreenbiotech.com'
 export const odooTarget = (t?: string | null): OdooTarget => (t === 'live' ? 'live' : (process.env.ODOO_DEFAULT_TARGET === 'live' && !t ? 'live' : 'test'))
 export const odooInfo = (t: OdooTarget) => ({ target: t, url: T[t].url, db: T[t].db, hasKey: !!odooKey(t), writes: odooWritesOn(t) ? 'ON' : 'blocked' })
-export const odooWritesOn = (t: OdooTarget) => t === 'test' || process.env.ODOO_WRITE_ENABLED === '1'
+// Live writes are on when the Vercel env says so, or when Rudy switches them on in the ERP
+// (odoo_sync_settings.live_writes_enabled). Call loadOdooWriteSetting() at the start of a request.
+let liveWritesFromDb = false
+export const odooWritesOn = (t: OdooTarget) => t === 'test' || process.env.ODOO_WRITE_ENABLED === '1' || liveWritesFromDb
+export async function loadOdooWriteSetting(sb: { from: (t: string) => any }) {
+  try {
+    const { data } = await sb.from('odoo_sync_settings').select('live_writes_enabled').eq('id', 1).maybeSingle()
+    liveWritesFromDb = !!data?.live_writes_enabled
+  } catch { liveWritesFromDb = false }
+  return liveWritesFromDb
+}
 // Each database has its own key (a copy of live does NOT keep live's keys). The value is cleaned to one
 // token so a key pasted with spaces or blank lines still works, and it is never echoed in an error.
 function odooKey(t: OdooTarget): string | undefined {
