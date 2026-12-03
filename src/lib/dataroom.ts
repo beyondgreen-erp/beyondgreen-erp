@@ -144,7 +144,9 @@ export async function settings() {
   const { data } = await db().from('dr_settings').select('key,value')
   const m: Record<string, any> = {}
   for (const r of (data || []) as any[]) m[r.key] = r.value
-  return { room_name: String(m.room_name || 'beyondGREEN Data Room'), nda_text: String(m.nda_text || ''), nda_version: Number(m.nda_version || 1) }
+  // require_authenticator: "on" adds the authenticator-app step after the emailed code; "off" (default) signs people in with the emailed code only.
+  const auth = String(m.require_authenticator ?? 'off').replace(/"/g, '').trim().toLowerCase() === 'on'
+  return { room_name: String(m.room_name || 'beyondGREEN Data Room'), nda_text: String(m.nda_text || ''), nda_version: Number(m.nda_version || 1), require_authenticator: auth }
 }
 
 // ── viewer session ────────────────────────────────────────────────────────────
@@ -153,9 +155,10 @@ export type Viewer = {
   folder_ids: string[] | null; can_download: boolean; expires_at: string | null; is_active: boolean
   totp_secret_enc: string | null; totp_enabled_at: string | null; totp_last_step: number | null
   nda_accepted_at: string | null; nda_version: number | null; failed_count: number; locked_until: string | null
+  last_login_at?: string | null
 }
 export type Session = { id: string; viewer_id: string; stage: string; pending_totp_enc: string | null; preview_by: string | null; created_at: string; last_seen_at: string; expires_at: string }
-const V_COLS = 'id,email,name,company,kind,folder_ids,can_download,expires_at,is_active,totp_secret_enc,totp_enabled_at,totp_last_step,nda_accepted_at,nda_version,failed_count,locked_until'
+const V_COLS = 'id,email,name,company,kind,folder_ids,can_download,expires_at,is_active,totp_secret_enc,totp_enabled_at,totp_last_step,nda_accepted_at,nda_version,failed_count,locked_until,last_login_at'
 
 export function viewerBlocked(v: Viewer | null): string | null {
   if (!v || !v.is_active) return 'no-access'
