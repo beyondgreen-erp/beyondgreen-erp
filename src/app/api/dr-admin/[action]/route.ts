@@ -18,6 +18,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
 const str = (v: any, n = 200) => String(v ?? '').trim().slice(0, n)
 const KINDS = ['Investor', 'Lender', 'Advisor', 'Board', 'Other']
+// Internal viewer record used only for staff previews. It is never invited, cannot sign in, and is hidden from People & access.
+const STAFF_PREVIEW_EMAIL = 'staff-preview@beyondgreenbiotech.com'
 
 function sessionIdOf(token?: string | null): string | null {
   try {
@@ -79,7 +81,7 @@ export async function GET(req: NextRequest, { params }: { params: { action: stri
       }
     }
     const files = ((fi.data || []) as any[]).map(f => ({ ...f, storage_path: undefined, stats: stats[f.id] ? { views: stats[f.id].views, downloads: stats[f.id].downloads, last: stats[f.id].last, people: stats[f.id].viewers.size } : { views: 0, downloads: 0, last: null, people: 0 } }))
-    const viewers = ((vw.data || []) as any[]).map(v => ({ ...v, nda_current: !!v.nda_accepted_at && (v.nda_version || 0) >= st.nda_version, stats: vstats[v.id] || { views: 0, downloads: 0, logins: 0, last: null } }))
+    const viewers = ((vw.data || []) as any[]).filter(v => v.email !== STAFF_PREVIEW_EMAIL).map(v => ({ ...v, nda_current: !!v.nda_accepted_at && (v.nda_version || 0) >= st.nda_version, stats: vstats[v.id] || { views: 0, downloads: 0, logins: 0, last: null } }))
     return json({ me: g.email, settings: st, folders: fo.data || [], files, viewers })
   }
 
@@ -233,6 +235,20 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
     if (error) return json({ error: /duplicate|unique/i.test(error.message) ? 'That email already has access.' : error.message }, 400)
     await audit(me, 'viewer_added', row, req, { viewer_id: (data as any).id, email })
     return json({ ok: true, id: (data as any).id })
+  }
+
+  if (a === 'preview' && b.sample) {
+    // Preview the room as a generic investor without creating or inviting anyone. Uses an internal, never-invited record.
+    let { data: pv } = await db().from('dr_viewers').select('id,email,is_active').eq('email', STAFF_PREVIEW_EMAIL).maybeSingle()
+    if (!pv) {
+      const ins = await db().from('dr_viewers').insert({ email: STAFF_PREVIEW_EMAIL, name: 'Sample investor (staff preview)', company: 'beyondGREEN staff preview', kind: 'Other', can_download: true, notes: 'Internal record for staff previews. Never invite; it cannot sign in.', created_by: me }).select('id,email,is_active').single()
+      if (ins.error) return json({ error: ins.error.message }, 500)
+      pv = ins.data
+    }
+    const token = newToken()
+    await db().from('dr_sessions').insert({ token_hash: sha(token), viewer_id: (pv as any).id, stage: 'full', preview_by: me, expires_at: new Date(Date.now() + 2 * 3600000).toISOString() })
+    await audit(me, 'preview_started', { sample: true }, req, { viewer_id: (pv as any).id, email: STAFF_PREVIEW_EMAIL })
+    return setSessionCookie(json({ ok: true, url: '/dataroom' }), token)
   }
 
   if (['viewer-invite', 'viewer-revoke', 'viewer-restore', 'viewer-reset-2fa', 'viewer-unlock', 'viewer-end-sessions', 'preview'].includes(a)) {
