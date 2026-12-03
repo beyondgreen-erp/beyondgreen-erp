@@ -84,8 +84,14 @@ export default function WalmartWeeklyReport() {
     try {
       const fd = new FormData(); fd.append('file', f); fd.append('kind', kind)
       if (kind === 'plan') { fd.append('skus', planSkus.join(',')); if (manualDate && manualQty) { fd.append('manualDate', manualDate); fd.append('manualQty', manualQty) } }
+      if (f.size > 4.4 * 1024 * 1024) throw new Error(`This file is ${(f.size / 1048576).toFixed(1)} MB. Uploads have to be under 4.5 MB. Please save a copy with only the monthly tabs (or as .xlsb) and upload that.`)
       const r = await fetch('/api/walmart/weekly-report/upload', { method: 'POST', body: fd })
-      const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Upload failed')
+      // The server can answer with a plain-text page (timeout or too large), not JSON. Show a clear message instead of a JSON parse error.
+      const raw = await r.text()
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      let j: any = {}
+      try { j = JSON.parse(raw) } catch { throw new Error(r.status === 413 ? 'This file is too big to upload (over 4.5 MB). Please save a copy with only the monthly tabs and try again.' : r.status === 504 || /timeout/i.test(raw) ? 'The upload took too long to process. Please try again. If it keeps failing, save a copy with only the monthly tabs and upload that.' : `Upload failed (${r.status}). Please try again.`) }
+      if (!r.ok) throw new Error(j.error || 'Upload failed')
       setMsg(kind === 'forecast' ? `Forecast loaded: ${j.rows} rows, ${md(j.first)} to ${md(j.last)}${j.runDate ? `, run ${md(j.runDate)}` : ''}${j.carriedPlan ? '. The comp-store plan from the previous upload was carried over.' : ''}`
         : kind === 'plan' ? `Plan applied to ${j.skus.map((s: string) => NAME[s]).join(' and ')}: ${j.weeks} weeks, ${n(j.total)} units each, from the ${md(j.firstOrder)} order.`
         : `PO history updated: ${n(j.pos)} POs, orders ${md(j.first)} to ${md(j.last)}.`)
