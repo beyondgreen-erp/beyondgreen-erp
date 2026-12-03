@@ -4,7 +4,8 @@
  * beyondGREEN data room - investor / lender sign-in and document room.
  * Two factors every visit: emailed one-time code, then authenticator app code.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import Highlights from '@/components/dataroom/Highlights'
 
 const G = '#0b6b3f'
 const card = 'bg-white rounded-2xl border border-[#E3E8E5] shadow-sm'
@@ -223,16 +224,23 @@ function Room({ me, onLogout, onExpired }: { me: any; onLogout: () => void; onEx
     </div>
   ))
 
+  const docsRef = useRef<HTMLDivElement>(null)
+  const toDocs = () => docsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+
   return (
     <Shell wide>
-      {me?.preview && <div className="mb-4 rounded-xl bg-amber-50 border border-amber-200 px-4 py-2.5 text-[13px] text-amber-900"><b>Staff preview.</b> You are seeing exactly what {me.viewer?.name || me.viewer?.email} sees. Activity is logged as a staff preview.</div>}
-      <div className="flex flex-wrap items-end justify-between gap-3 mb-6">
+      {me?.preview && <div className="mb-4 rounded-xl bg-amber-50 border border-amber-200 px-4 py-2.5 text-[13px] text-amber-900"><b>Staff preview.</b> This is exactly what an invited investor or lender sees after signing in{me.viewer?.name ? ' (previewing as ' + me.viewer.name + ')' : ''}. Activity is logged as a staff preview.</div>}
+      <div className="flex flex-wrap items-end justify-between gap-3 mb-5">
         <div><h1 className="text-[22px] font-bold">{data?.room_name || me?.room_name}</h1><p className="text-[13px] text-gray-500">Signed in as {me?.viewer?.name || me?.viewer?.email}{me?.viewer?.company ? ' · ' + me.viewer.company : ''}</p></div>
         <div className="flex items-center gap-2">
-          <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search documents" className="h-10 w-56 rounded-xl border border-[#D7DED9] px-3 text-[14px] bg-white" />
           {!me?.preview && <a href="/api/dataroom/nda-pdf" target="_blank" rel="noreferrer" className="h-10 px-4 rounded-xl border border-[#D7DED9] bg-white text-[14px] inline-flex items-center"><i className="ti ti-file-certificate mr-1" />My signed NDA</a>}
           <button onClick={onLogout} className="h-10 px-4 rounded-xl border border-[#D7DED9] bg-white text-[14px]"><i className="ti ti-logout" /> Sign out</button>
         </div>
+      </div>
+      <Highlights onDocuments={toDocs} />
+      <div ref={docsRef} className="flex flex-wrap items-end justify-between gap-3 mt-10 mb-4 scroll-mt-6">
+        <div><p className="text-[11px] font-bold tracking-[0.15em] text-[#2ABF06]">DOCUMENTS</p><h2 className="text-[20px] font-bold">Financial statements, returns and source files</h2></div>
+        <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search documents" className="h-10 w-56 rounded-xl border border-[#D7DED9] px-3 text-[14px] bg-white" />
       </div>
       <div className="grid md:grid-cols-[240px_1fr] gap-5 items-start">
         <aside className={`${card} p-2`}>
