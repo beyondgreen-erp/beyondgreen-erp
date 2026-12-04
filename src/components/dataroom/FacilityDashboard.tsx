@@ -1,7 +1,7 @@
 'use client'
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /**
- * Private credit line dashboard shown inside the data room to the lender(s) given access to it.
+ * Private credit line dashboard shown inside the data room to the investors and board members given access to it.
  * Figures are worked out on the server from the ledger the beyondGREEN team keeps in the ERP.
  */
 import { Fragment, useEffect, useState } from 'react'
@@ -53,7 +53,7 @@ function One({ x, preview }: { x: any; preview?: boolean }) {
           <h2 className="text-[22px] font-bold">{f.name}</h2>
           <p className="text-[13px] text-gray-500">{f.lender_name ? f.lender_name + ' · ' : ''}As of {day(s.as_of)}{x.updated_at ? ' · Last updated ' + new Date(x.updated_at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''}</p>
         </div>
-        {preview && <span className="text-[12px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5">Preview of what the lender sees</span>}
+        {preview && <span className="text-[12px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5">Preview: this is what they see</span>}
       </div>
       {f.note_to_viewer && <div className={`${card} px-5 py-4 mb-4 text-[14px] leading-relaxed text-gray-700 whitespace-pre-wrap`}>{f.note_to_viewer}</div>}
 

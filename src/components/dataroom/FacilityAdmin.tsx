@@ -2,7 +2,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /**
  * ERP side of the private credit line dashboards (Finance > Data Room > Credit lines).
- * Keep the ledger here; the lender sees the same numbers at portal.byndgrn.com/dataroom.
+ * Keep the ledger here; the people you give access see the same numbers at portal.byndgrn.com/dataroom.
  */
 import { useCallback, useEffect, useState } from 'react'
 
@@ -47,7 +47,7 @@ export default function FacilityAdmin({ viewers, flash, reloadAll }: { viewers: 
     e.preventDefault()
     const r = await post('facility-entry-save', editEntry)
     if (!r.ok) return flash(r.error)
-    setEditEntry(null); flash('Entry saved. The lender sees it the next time they open the page.'); load()
+    setEditEntry(null); flash('Entry saved. Everyone with access sees it the next time they open the page.'); load()
   }
   async function removeEntry(x: any) {
     if (!window.confirm(`Remove this ${KIND[x.kind].toLowerCase()} of ${usd(x.amount)}?`)) return
@@ -66,7 +66,7 @@ export default function FacilityAdmin({ viewers, flash, reloadAll }: { viewers: 
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-[13px] text-gray-600 max-w-3xl">A private dashboard for a lender: every advance, repayment and fee payment you enter here, with the balance and fees worked out automatically. Lenders sign in the same way as the data room. You choose whether they also see the documents.</p>
+        <p className="text-[13px] text-gray-600 max-w-3xl">A private dashboard for an investor or board member funding a credit line: every advance, repayment and fee payment you enter here, with the balance and fees worked out automatically. They sign in the same way as the data room. You choose whether they also see the documents.</p>
         <button onClick={() => setEditFac({ name: 'Revolving trade advance facility', fee_pct: 4, fee_period_months: 3, limit_amount: '' })} className="h-10 px-4 rounded-lg text-white text-[13px] font-semibold" style={{ background: G }}><i className="ti ti-plus mr-1" />New credit line</button>
       </div>
       {d.facilities.length === 0 && <div className={`${card} p-8 text-sm text-gray-500 text-center`}>No credit lines yet.</div>}
@@ -75,7 +75,7 @@ export default function FacilityAdmin({ viewers, flash, reloadAll }: { viewers: 
         return (
           <section key={f.id} className={card}>
             <div className="flex flex-wrap items-start justify-between gap-3 px-5 py-4 border-b border-[#EEF0F4]">
-              <div><p className="font-semibold text-[16px]">{f.name}</p><p className="text-[12.5px] text-gray-500">{f.lender_name || 'No lender name'} · Limit {usd(f.limit_amount)} · {Number(f.fee_pct)}% per {f.fee_period_months} months or part</p></div>
+              <div><p className="font-semibold text-[16px]">{f.name}</p><p className="text-[12.5px] text-gray-500">{f.lender_name || 'No provider name'} · Limit {usd(f.limit_amount)} · {Number(f.fee_pct)}% per {f.fee_period_months} months or part</p></div>
               <div className="flex gap-2">
                 <button onClick={() => setEditEntry({ facility_id: f.id, kind: 'advance', entry_date: new Date().toISOString().slice(0, 10), amount: '' })} className="h-9 px-3 rounded-lg text-white text-[13px] font-semibold" style={{ background: G }}><i className="ti ti-plus mr-1" />Add entry</button>
                 <button onClick={() => setEditFac({ ...f })} className="h-9 px-3 rounded-lg border border-[#E4E6EE] text-[13px]"><i className="ti ti-pencil mr-1" />Terms</button>
@@ -121,7 +121,7 @@ export default function FacilityAdmin({ viewers, flash, reloadAll }: { viewers: 
         <Modal title={editFac.id ? 'Credit line terms' : 'New credit line'} onClose={() => setEditFac(null)}>
           <form onSubmit={saveFac} className="space-y-3 text-[13px]">
             <label className="block">Name<input className={inp + ' mt-1'} value={editFac.name || ''} onChange={e => setEditFac({ ...editFac, name: e.target.value })} required /></label>
-            <label className="block">Lender (shown on the page)<input className={inp + ' mt-1'} value={editFac.lender_name || ''} onChange={e => setEditFac({ ...editFac, lender_name: e.target.value })} /></label>
+            <label className="block">Provided by (shown on the page)<input className={inp + ' mt-1'} value={editFac.lender_name || ''} onChange={e => setEditFac({ ...editFac, lender_name: e.target.value })} /></label>
             <div className="grid grid-cols-3 gap-3">
               <label className="block">Limit ($)<input className={inp + ' mt-1'} inputMode="decimal" value={editFac.limit_amount ?? ''} onChange={e => setEditFac({ ...editFac, limit_amount: e.target.value })} required /></label>
               <label className="block">Fee %<input className={inp + ' mt-1'} inputMode="decimal" value={editFac.fee_pct ?? ''} onChange={e => setEditFac({ ...editFac, fee_pct: e.target.value })} required /></label>
@@ -143,12 +143,12 @@ export default function FacilityAdmin({ viewers, flash, reloadAll }: { viewers: 
                 <button type="button" key={k} onClick={() => setEditEntry({ ...editEntry, kind: k })} className={`h-10 rounded-lg border text-[13px] ${editEntry.kind === k ? 'border-[#037f4c] bg-[#E7F3EC] font-semibold text-[#037f4c]' : 'border-[#E4E6EE]'}`}>{KIND[k]}</button>
               ))}
             </div>
-            <p className="text-[12px] text-gray-500">{editEntry.kind === 'advance' ? 'Money the lender sent us.' : editEntry.kind === 'repayment' ? 'Principal we paid back. It pays down the oldest advance first.' : 'Fees we paid the lender (not principal).'}</p>
+            <p className="text-[12px] text-gray-500">{editEntry.kind === 'advance' ? 'Money advanced to us on the line.' : editEntry.kind === 'repayment' ? 'Principal we paid back. It pays down the oldest advance first.' : 'Fees we paid the lender (not principal).'}</p>
             <div className="grid grid-cols-2 gap-3">
               <label className="block">Date<input type="date" className={inp + ' mt-1'} value={editEntry.entry_date || ''} onChange={e => setEditEntry({ ...editEntry, entry_date: e.target.value })} required /></label>
               <label className="block">Amount ($)<input className={inp + ' mt-1'} inputMode="decimal" value={editEntry.amount ?? ''} onChange={e => setEditEntry({ ...editEntry, amount: e.target.value })} required /></label>
             </div>
-            <label className="block">Memo (the lender sees this)<input className={inp + ' mt-1'} value={editEntry.memo || ''} onChange={e => setEditEntry({ ...editEntry, memo: e.target.value })} placeholder="e.g. Materials for the Walmart 120ct launch" /></label>
+            <label className="block">Memo (shown on their page)<input className={inp + ' mt-1'} value={editEntry.memo || ''} onChange={e => setEditEntry({ ...editEntry, memo: e.target.value })} placeholder="e.g. Materials for the Walmart 120ct launch" /></label>
             <label className="block">Reference (wire or check number, optional)<input className={inp + ' mt-1'} value={editEntry.reference || ''} onChange={e => setEditEntry({ ...editEntry, reference: e.target.value })} /></label>
             <button className="h-10 px-5 rounded-lg text-white font-semibold" style={{ background: G }}>Save</button>
           </form>
