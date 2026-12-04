@@ -34,7 +34,7 @@ function sessionIdOf(token?: string | null): string | null {
 
 // Finance-team managers ("credit" scope) keep only the credit lines and investor reports.
 const CREDIT_GET = ['overview', 'facilities', 'fin-overview', 'showcase-overview']
-const CREDIT_POST = ['facility-save', 'facility-entry-save', 'facility-entry-remove', 'facility-access', 'fin-months-save', 'fin-parse', 'fin-report-save', 'fin-report-publish', 'fin-report-remove', 'fin-access', 'upload-url', 'preview', 'viewer-invite', 'featured-save', 'featured-remove', 'news-refresh', 'news-set', 'news-add']
+const CREDIT_POST = ['facility-save', 'facility-entry-save', 'facility-entry-remove', 'facility-access', 'fin-months-save', 'fin-parse', 'fin-report-save', 'fin-report-publish', 'fin-report-remove', 'fin-access', 'upload-url', 'preview', 'viewer-invite', 'featured-save', 'featured-remove', 'news-refresh', 'news-set', 'news-add', 'preview-link-create', 'preview-link-revoke']
 
 async function gate(): Promise<{ email: string; scope: string } | NextResponse> {
   const sb = await createSupabaseServerClient()
@@ -252,6 +252,26 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
     const { data: f } = await db().from('dr_files').select('name').eq('id', b.id).maybeSingle()
     await db().from('dr_files').update({ is_active: false }).eq('id', b.id)
     await audit(me, 'file_removed', {}, req, { file_id: b.id, file_name: (f as any)?.name || null })
+    return json({ ok: true })
+  }
+
+  if (a === 'preview-link-create') {
+    // Read-only preview of one person's page that opens without signing in. Expires; can be turned off.
+    if (!UUID.test(b.viewer_id || '')) return json({ error: 'Pick who to preview.' }, 400)
+    const { data: v } = await db().from('dr_viewers').select('id,email,facility_ids,show_financials').eq('id', b.viewer_id).maybeSingle()
+    const vv = v as any
+    if (!vv) return json({ error: 'Not found.' }, 404)
+    if (g.scope !== 'full' && !((vv.facility_ids || []).length || vv.show_financials)) return json({ error: 'Not available for your access level.' }, 403)
+    const hours = Math.min(168, Math.max(1, Number(b.hours) || 72))
+    const t = newToken()
+    const expires = new Date(Date.now() + hours * 3600000).toISOString()
+    await db().from('dr_preview_links').insert({ token_hash: sha(t), viewer_id: vv.id, report_id: UUID.test(b.report_id || '') ? b.report_id : null, expires_at: expires, created_by: me })
+    await audit(me, 'preview_link_created', { hours }, req, { viewer_id: vv.id, email: vv.email })
+    return json({ ok: true, url: DR_URL.replace(/\/dataroom$/, '') + '/api/dataroom/preview-link?t=' + t, expires_at: expires })
+  }
+  if (a === 'preview-link-revoke') {
+    await db().from('dr_preview_links').update({ revoked_at: new Date().toISOString() }).is('revoked_at', null).eq(UUID.test(b.id || '') ? 'id' : 'viewer_id', UUID.test(b.id || '') ? b.id : b.viewer_id)
+    await audit(me, 'preview_links_revoked', { id: b.id || null, viewer_id: b.viewer_id || null }, req)
     return json({ ok: true })
   }
 

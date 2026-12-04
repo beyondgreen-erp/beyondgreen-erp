@@ -58,6 +58,11 @@ export default function FacilityAdmin({ viewers, flash, reloadAll }: { viewers: 
     if (r.ok) { flash(on ? 'Access given.' : 'Access removed.'); setGrant(null); load(); reloadAll() } else flash(r.error)
   }
   async function preview(id: string) { const r = await post('preview', { id }); if (r.ok) window.open('/dataroom', '_blank'); else flash(r.error) }
+  async function shareLink(v: any) {
+    const r = await post('preview-link-create', { viewer_id: v.id, hours: 72 })
+    if (!r.ok) return flash(r.error)
+    try { await navigator.clipboard.writeText(r.url); flash('Preview link copied. Opens without sign-in for 72 hours.') } catch { window.prompt('Preview link (opens without sign-in for 72 hours):', r.url) }
+  }
   async function invite(v: any) {
     if (!window.confirm(`Email ${v.email} their sign-in link now?`)) return
     const r = await post('viewer-invite', { id: v.id }); if (r.ok) { flash('Invitation sent.'); load(); reloadAll() } else flash(r.error)
@@ -106,6 +111,7 @@ export default function FacilityAdmin({ viewers, flash, reloadAll }: { viewers: 
                       <div className="flex-1 min-w-[200px]"><p className="font-semibold">{v.name || v.email}</p><p className="text-gray-500 text-[12px]">{v.email} · {v.show_documents === false ? 'Dashboard only' : 'Dashboard and data room documents'} · {v.invited_at ? 'Invited ' + day(v.invited_at) : 'Not invited yet'}{v.last_login_at ? ' · Last sign-in ' + day(v.last_login_at) : ''}{!v.is_active ? ' · Access off' : ''}</p></div>
                       <label className="flex items-center gap-1.5 text-[12.5px] text-gray-600"><input type="checkbox" checked={v.show_documents !== false} onChange={e => access(v.id, f.id, true, e.target.checked)} />Also show documents</label>
                       <button onClick={() => preview(v.id)} className="h-8 px-3 rounded-lg border border-[#E4E6EE] text-[12.5px]"><i className="ti ti-eye mr-1" />Preview</button>
+                      <button onClick={() => shareLink(v)} className="h-8 px-3 rounded-lg border border-[#E4E6EE] text-[12.5px]"><i className="ti ti-link mr-1" />Preview link</button>
                       <button onClick={() => invite(v)} className="h-8 px-3 rounded-lg border border-[#E4E6EE] text-[12.5px]"><i className="ti ti-mail mr-1" />{v.invited_at ? 'Resend invite' : 'Send invite'}</button>
                       <button onClick={() => access(v.id, f.id, false)} className="h-8 px-3 rounded-lg text-[12.5px] text-red-600 hover:bg-red-50">Remove</button>
                     </li>

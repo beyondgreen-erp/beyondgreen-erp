@@ -107,6 +107,23 @@ export async function GET(req: NextRequest, { params }: { params: { action: stri
     // Letterhead logo for the sign-in page and emails (kept in code so no binary asset is needed).
     return new NextResponse(Buffer.from(LETTERHEAD_LOGO_JPG, 'base64'), { headers: { 'Content-Type': 'image/jpeg', 'Cache-Control': 'public, max-age=86400' } })
   }
+  if (a === 'preview-link') {
+    // A staff-made, time-limited link that opens a read-only preview of one person's page, no sign-in.
+    const t = req.nextUrl.searchParams.get('t') || ''
+    const bad = () => new NextResponse('This preview link has expired or was turned off. Ask beyondGREEN for a new one.', { status: 410, headers: { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' } })
+    if (t.length < 30) return bad()
+    const { data: l } = await db().from('dr_preview_links').select('*').eq('token_hash', sha(t)).maybeSingle()
+    const ll = l as any
+    if (!ll || ll.revoked_at || new Date(ll.expires_at).getTime() < Date.now()) return bad()
+    const token = newToken()
+    await db().from('dr_sessions').insert({ token_hash: sha(token), viewer_id: ll.viewer_id, stage: 'full', preview_by: 'preview link by ' + (ll.created_by || 'staff'), expires_at: new Date(Math.min(Date.now() + 2 * 3600000, new Date(ll.expires_at).getTime())).toISOString() })
+    await db().from('dr_preview_links').update({ open_count: (ll.open_count || 0) + 1, last_opened_at: new Date().toISOString() }).eq('id', ll.id)
+    await logEvent({ viewer_id: ll.viewer_id, event: 'preview_link_opened', details: { link: ll.id }, actor: 'preview link by ' + (ll.created_by || 'staff') }, req)
+    const res = NextResponse.redirect(new URL('/dataroom' + (ll.report_id ? '?report=' + ll.report_id : ''), req.url), 302)
+    res.headers.set('Cache-Control', 'no-store'); res.headers.set('Referrer-Policy', 'no-referrer')
+    return setSessionCookie(res as any, token)
+  }
+
   const sess = await loadSession(req)
 
   if (a === 'me') {
