@@ -47,11 +47,11 @@ export default function Showcase({ onExpired }: { onExpired: () => void }) {
       {ship && (
         <div>
           <p className="text-[11px] font-bold tracking-[0.15em] text-[#2ABF06]">WHERE WE SHIP</p>
-          <h3 className="text-[18px] font-bold mb-3">Shipping footprint, last 12 months</h3>
+          <h3 className="text-[18px] font-bold mb-3">Shipping footprint, {new Date().getFullYear()}</h3>
           <div className="grid grid-cols-3 gap-3 mb-3">
-            <Tile value={String(ship.state_count)} label="States shipped to" />
+            <Tile value={String(Math.max(ship.states_served || 0, ship.state_count))} label="States served" />
             <Tile value={ship.places.toLocaleString('en-US')} label="Ship-to cities and distribution centers" />
-            <Tile value={ship.last90.toLocaleString('en-US')} label="Shipments in the last 90 days" />
+            <Tile value={ship.shipments.toLocaleString('en-US')} label={`Shipments in ${new Date().getFullYear()}`} />
           </div>
           <div className="grid lg:grid-cols-[1fr_260px] gap-4 items-start">
             <div className={`${card} p-3 sm:p-4`}>
@@ -82,7 +82,7 @@ export default function Showcase({ onExpired }: { onExpired: () => void }) {
               ))}</ul>
             </div>
           </div>
-          <p className="text-[12px] text-gray-500 mt-2">Shipments from the ERP and Walmart distribution center loads, by ship-to address.</p>
+          <p className="text-[12px] text-gray-500 mt-2">Map: shipments this year by ship-to address (ERP orders and Walmart distribution centers). States served also counts where our customers are based.</p>
         </div>
       )}
 

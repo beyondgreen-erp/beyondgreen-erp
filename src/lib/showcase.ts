@@ -28,10 +28,13 @@ const cityOf = (addr?: string | null) => {
 }
 
 export async function shippingFootprint() {
-  const since = iso(new Date(Date.now() - 365 * 86400000)), d90 = iso(new Date(Date.now() - 90 * 86400000))
-  const [{ data: so }, { data: wm }] = await Promise.all([
+  // This year, from January 1 (ERP orders, Walmart DC loads and the Walmart PO history).
+  const since = `${new Date().getUTCFullYear()}-01-01`, d90 = iso(new Date(Date.now() - 90 * 86400000))
+  const [{ data: so }, { data: wm }, { count: wmPos }, { data: custAddr }] = await Promise.all([
     db().from('sales_orders').select('id,order_date,ship_date,status,shipping_address,archived,customers(state,shipping_address)').gte('order_date', since).or('status.ilike.%shipped%,status.ilike.%closed%').limit(5000),
     db().from('walmart_board_orders').select('id,order_date,ship_to,sales_order_id,archived,status').gte('order_date', since).limit(5000),
+    db().from('wm_po_history').select('po_number', { count: 'exact', head: true }).gte('order_date', since),
+    db().from('customers').select('state,shipping_address,billing_address,is_merged').or('lifetime_spend.gt.0,qb_baseline_spend.gt.0,total_shipments.gt.0').limit(5000),
   ])
   const byState: Record<string, number> = {}
   const places = new Set<string>()
@@ -55,7 +58,17 @@ export async function shippingFootprint() {
     add(st, cityOf(o.shipping_address) || cityOf(c.shipping_address), String(o.ship_date || o.order_date || ''))
   }
   const top = Object.entries(byState).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([code, n]) => ({ code, name: STATES[code], shipments: n }))
-  return { since, states: byState, state_count: Object.keys(byState).length, places: places.size, shipments, last90, top }
+  // States served: where we shipped this year plus where our customers are based.
+  const served = new Set(Object.keys(byState))
+  for (const c of (custAddr || []) as any[]) {
+    if (c.is_merged) continue
+    const st = stateOf(c.shipping_address) || stateOf(c.billing_address) || (STATES[String(c.state || '').toUpperCase()] ? String(c.state).toUpperCase() : null)
+    if (st) served.add(st)
+  }
+  // Walmart POs before the Walmart board started in the ERP count as shipments too.
+  const wmLoads = ((wm || []) as any[]).filter(w => !w.archived).length
+  const shipmentsYtd = shipments + Math.max(0, (wmPos || 0) - wmLoads)
+  return { since, states: byState, state_count: Object.keys(byState).length, states_served: served.size, places: places.size, shipments: shipmentsYtd, last90, top }
 }
 
 export async function featuredCustomers(includeHidden = false) {

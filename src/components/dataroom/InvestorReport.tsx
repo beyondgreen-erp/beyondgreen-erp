@@ -5,7 +5,7 @@
  * month by month, quarterly), the team's note and wins, the original file, and live ERP highlights.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, Legend, LineChart, Line } from 'recharts'
+import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, Legend, LineChart, Line, AreaChart, Area } from 'recharts'
 
 const G = '#0b6b3f', GREEN = '#2ABF06', GRAY = '#C5CBD3', INK = '#1F2937', GRID = '#E8EBEF'
 const card = 'bg-white rounded-2xl border border-[#E3E8E5] shadow-sm'
@@ -162,34 +162,45 @@ function Report({ d, onPick }: { d: any; onPick: (id: string) => void }) {
         </div>
       )}
 
-      {erp && (erp.items.length > 0 || erp.product_lines.length > 0) && (
+      {erp && (erp.items.length > 0 || erp.product_lines.length > 0 || erp.shipped_cumulative?.length > 0) && (
         <div className="mt-6">
           <p className="text-[11px] font-bold tracking-[0.15em] text-[#2ABF06]">LIVE FROM OUR OPERATIONS</p>
           <h3 className="text-[18px] font-bold mb-3">Business highlights</h3>
-          {erp.items.length > 0 && <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">{erp.items.map((t: any) => <Tile key={t.key} value={t.value} label={t.label} sub={t.sub} />)}</div>}
-          <div className="grid lg:grid-cols-2 gap-4 mt-3">
+          {erp.items.length > 0 && <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">{erp.items.map((t: any) => <Tile key={t.key} value={t.value} label={t.label} sub={t.sub} />)}</div>}
+          <div className="grid lg:grid-cols-3 gap-4 mt-3">
             {erp.product_lines.length > 0 && (
               <div className={`${card} p-4 sm:p-5`}>
-                <p className="font-semibold text-[15px]">Top product lines, last 90 days</p><p className="text-[12px] text-gray-500 mb-3">Share of orders booked</p>
+                <p className="font-semibold text-[15px]">Top product lines, {erp.year}</p><p className="text-[12px] text-gray-500 mb-3">Share of orders booked in the ERP</p>
                 <ul className="space-y-3">{erp.product_lines.map((p: any) => (
                   <li key={p.name}><div className="flex justify-between text-[13px]"><span className="font-medium">{p.name}</span><span className="tabular-nums text-gray-600">{pct(p.share, 0)}</span></div>
                     <div className="h-2.5 rounded-full bg-[#EEF2EF] mt-1 overflow-hidden"><div className="h-full rounded-full" style={{ width: Math.max(3, p.share * 100) + '%', background: GREEN }} /></div></li>
                 ))}</ul>
               </div>
             )}
-            {erp.orders_by_month.length > 0 && (
+            {erp.shipped_cumulative?.length > 0 && (
               <div className={`${card} p-4 sm:p-5`}>
-                <p className="font-semibold text-[15px]">Orders booked by month</p><p className="text-[12px] text-gray-500 mb-2">Value of new orders entered in our ERP</p>
+                <p className="font-semibold text-[15px]">Shipped so far in {erp.year}</p><p className="text-[12px] text-gray-500 mb-2">Running total of product shipped, all channels</p>
                 <div className="h-[220px]"><ResponsiveContainer>
-                  <BarChart data={erp.orders_by_month} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                  <AreaChart data={erp.shipped_cumulative} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                    <defs><linearGradient id="shipFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={GREEN} stopOpacity={0.45} /><stop offset="100%" stopColor={GREEN} stopOpacity={0.05} /></linearGradient></defs>
                     <CartesianGrid stroke={GRID} vertical={false} /><XAxis dataKey="label" tick={{ fontSize: 11 }} /><YAxis tickFormatter={kM} tick={{ fontSize: 11 }} width={56} />
-                    <Tooltip formatter={(v: any) => usd(Number(v))} contentStyle={tip} /><Bar dataKey="value" name="Orders booked" fill={G} radius={[4, 4, 0, 0]} />
-                  </BarChart>
+                    <Tooltip formatter={(v: any) => usd(Number(v))} contentStyle={tip} /><Area type="monotone" dataKey="value" name="Shipped to date" stroke={G} strokeWidth={2} fill="url(#shipFill)" />
+                  </AreaChart>
                 </ResponsiveContainer></div>
               </div>
             )}
+            {erp.channels?.length > 1 && (
+              <div className={`${card} p-4 sm:p-5`}>
+                <p className="font-semibold text-[15px]">Where it sells, {erp.year}</p><p className="text-[12px] text-gray-500 mb-3">Product shipped by sales channel</p>
+                <ul className="space-y-3">{erp.channels.map((p: any) => (
+                  <li key={p.name}><div className="flex justify-between text-[13px]"><span className="font-medium">{p.name}</span><span className="tabular-nums text-gray-600">{kM(p.value)}</span></div>
+                    <div className="h-2.5 rounded-full bg-[#EEF2EF] mt-1 overflow-hidden"><div className="h-full rounded-full" style={{ width: Math.max(3, p.share * 100) + '%', background: G }} /></div></li>
+                ))}</ul>
+              </div>
+            )}
+            )}
           </div>
-          <p className="text-[12px] text-gray-500 mt-2">Updated live from the beyondGREEN ERP.</p>
+          <p className="text-[12px] text-gray-500 mt-2">Updated live from the beyondGREEN ERP: daily ship report, Walmart purchase orders, customers and sales orders. The current month is to date.</p>
         </div>
       )}
     </section>
