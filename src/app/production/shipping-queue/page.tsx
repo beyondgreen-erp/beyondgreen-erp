@@ -201,6 +201,8 @@ function shipTo(o?: OrderInfo): { name: string; addr: string } {
 function fmtMoney(n?: number | null) { return n != null ? '$' + Number(n).toLocaleString(undefined, { minimumFractionDigits: 2 }) : '—' }
 
 const isWalmartSku = (s: string | null | undefined) => /^22GV[A-Z]\d{2}$/i.test(String(s || '').trim())   // Walmart SKUs ship from Built Inventory (Walmart board), not on-hand
+// Service lines (freight, tax, artwork, fees) are billed, never stocked: they must not trip the production gate.
+const isServiceLine = (sku: string | null | undefined, desc?: string | null) => /^(freight|shipping|delivery|sales ?tax|tax|artwork|art ?work|set-?up|tooling|plate|deposit|discount|handling|surcharge|fee|fees|pallet fee|rush)\b/i.test(String(sku || '').trim()) || /^(freight|shipping|delivery|sales ?tax|artwork|set-?up|deposit|discount|handling|surcharge)\b/i.test(String(desc || '').trim())
 
 export default function ShippingQueuePage() {
   const [items, setItems] = useState<QueueItem[]>([])
@@ -1553,7 +1555,7 @@ else { const nu = Number((pm as any)?.on_hand); if (pid && nu < 0 && !isWalmartS
       // Stock guard — before anything is written. The database refuses a ship movement that
       // would go negative; catching it here lets the operator fix the cause (unposted production).
       {
-        const skus = Object.keys(shipNow).filter(k => k && shipNow[k] > 0 && !isWalmartSku(k) && !overrideIds.current[k])
+        const skus = Object.keys(shipNow).filter(k => k && shipNow[k] > 0 && !isWalmartSku(k) && !isServiceLine(k, plan.find(r => r.sku === k)?.description) && !overrideIds.current[k])
         if (skus.length) {
           const { data: stock } = await sb.from('products').select('id, sku, product_name, on_hand_qty, production_line').in('sku', skus)
           const short = skus.map(sku => {
