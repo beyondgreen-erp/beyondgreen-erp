@@ -18,6 +18,8 @@ import {
   DR_BUCKET, CODE_MIN, MAX_HOURS, ALERT_TO, ndaPdf, type Viewer,
 } from '@/lib/dataroom'
 import { computeFacility } from '@/lib/facility'
+import { buildReport } from '@/lib/finreport'
+import { erpHighlights } from '@/lib/erpHighlights'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -122,7 +124,7 @@ export async function GET(req: NextRequest, { params }: { params: { action: stri
     const docs = v.show_documents !== false
     const needNda = docs && !s.preview_by && (!v.nda_accepted_at || (v.nda_version || 0) < st.nda_version)
     return json({
-      show_documents: docs, has_facility: !!(v.facility_ids && v.facility_ids.length),
+      show_documents: docs, has_facility: !!(v.facility_ids && v.facility_ids.length), show_financials: !!v.show_financials,
       stage: s.stage, preview: !!s.preview_by, room_name: st.room_name, require_authenticator: st.require_authenticator,
       viewer: { name: v.name, email: v.email, company: v.company },
       totp_enrolled: !!v.totp_enabled_at,
@@ -152,6 +154,36 @@ export async function GET(req: NextRequest, { params }: { params: { action: stri
     })
     await logEvent({ viewer_id: v.id, email: v.email, event: 'facility_opened', actor }, req)
     return json({ facilities: out })
+  }
+
+  if (a === 'financials') {
+    if (!v.show_financials) return json({ error: 'Not found.' }, 404)
+    // Staff previews may open a draft (?report=id); investors only ever see published reports.
+    const want = req.nextUrl.searchParams.get('report') || ''
+    const { data: reps } = await db().from('dr_fin_reports').select('id,period_end,title,note,wins,status,published_at,file_name,file_size,updated_at').eq('is_active', true).order('period_end', { ascending: false })
+    const all = (reps || []) as any[]
+    const list = all.filter(r => r.status === 'published' || (s.preview_by && r.id === want))
+    const rep = list.find(r => r.id === want) || list.find(r => r.status === 'published') || null
+    if (!rep) return json({ reports: [], report: null })
+    const { data: months } = await db().from('dr_fin_months').select('month,revenue,cogs,opex,other_income,net_income').order('month')
+    const [report, erp] = await Promise.all([Promise.resolve(buildReport((months || []) as any[], rep.period_end)), erpHighlights().catch(() => null)])
+    await logEvent({ viewer_id: v.id, email: v.email, event: 'report_opened', details: { report: rep.id, period_end: rep.period_end }, actor }, req)
+    return json({ reports: list.map(r => ({ id: r.id, period_end: r.period_end, title: r.title, status: r.status })), report: { ...rep, data: report }, erp })
+  }
+
+  if (a === 'report-file') {
+    if (!v.show_financials) return json({ error: 'Not found.' }, 404)
+    const id = req.nextUrl.searchParams.get('id') || ''
+    if (!/^[0-9a-f-]{36}$/i.test(id)) return json({ error: 'Not found.' }, 404)
+    const { data: r } = await db().from('dr_fin_reports').select('id,status,file_path,file_name,is_active').eq('id', id).maybeSingle()
+    const rr = r as any
+    if (!rr || !rr.is_active || !rr.file_path || (rr.status !== 'published' && !s.preview_by)) return json({ error: 'Not found.' }, 404)
+    const { data: signed } = await db().storage.from(DR_BUCKET).createSignedUrl(rr.file_path, 60, { download: rr.file_name || 'beyondGREEN report' })
+    if (!signed?.signedUrl) return json({ error: 'Could not open the file. Please try again.' }, 500)
+    await logEvent({ viewer_id: v.id, email: v.email, event: 'download', file_name: rr.file_name, details: { report: rr.id }, actor }, req)
+    const res = NextResponse.redirect(signed.signedUrl, 302)
+    res.headers.set('Cache-Control', 'no-store'); res.headers.set('Referrer-Policy', 'no-referrer')
+    return res
   }
 
   if (!docs && a !== 'nda-pdf') return json({ error: 'Not found.' }, 404)

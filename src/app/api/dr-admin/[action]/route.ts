@@ -11,6 +11,8 @@ import {
   DR_BUCKET, DR_URL, ndaPdf,
 } from '@/lib/dataroom'
 import { computeFacility } from '@/lib/facility'
+import { parseQuickBooksPL } from '@/lib/finreport'
+import * as XLSX from 'xlsx'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -29,12 +31,16 @@ function sessionIdOf(token?: string | null): string | null {
   } catch { return null }
 }
 
-async function gate(): Promise<{ email: string } | NextResponse> {
+// Finance-team managers ("credit" scope) keep only the credit lines and investor reports.
+const CREDIT_GET = ['overview', 'facilities', 'fin-overview']
+const CREDIT_POST = ['facility-save', 'facility-entry-save', 'facility-entry-remove', 'facility-access', 'fin-months-save', 'fin-parse', 'fin-report-save', 'fin-report-publish', 'fin-report-remove', 'fin-access', 'upload-url', 'preview', 'viewer-invite']
+
+async function gate(): Promise<{ email: string; scope: string } | NextResponse> {
   const sb = await createSupabaseServerClient()
   const { data: u } = await sb.auth.getUser()
   const email = (u.user?.email || '').toLowerCase()
   if (!email) return json({ error: 'Sign in to the ERP first.' }, 401)
-  const { data: m } = await db().from('dr_admins').select('email').eq('email', email).maybeSingle()
+  const { data: m } = await db().from('dr_admins').select('email,scope').eq('email', email).maybeSingle()
   if (!m) return json({ error: 'The data room is private. Ask Rudy for access.', admin: false }, 403)
   const { data: setting } = await db().from('erp_settings').select('value').eq('key', 'staff_2fa').maybeSingle()
   const twoStep = String((setting as any)?.value ?? 'on').replace(/"/g, '').trim() !== 'off'
@@ -44,7 +50,7 @@ async function gate(): Promise<{ email: string } | NextResponse> {
     const { data: ok } = sid ? await db().from('staff_verified_sessions').select('session_id').eq('session_id', sid).is('revoked_at', null).maybeSingle() : { data: null }
     if (!ok) return json({ error: 'Confirm this device with your ERP sign-in code first (sign out and back in).' }, 401)
   }
-  return { email }
+  return { email, scope: String((m as any).scope || 'full') }
 }
 
 const audit = (actor: string, event: string, details: any, req: NextRequest, extra: any = {}) =>
@@ -54,13 +60,29 @@ export async function GET(req: NextRequest, { params }: { params: { action: stri
   const g = await gate()
   if (g instanceof NextResponse) return g
   const a = params.action
+  const limited = g.scope !== 'full'
+  if (limited && !CREDIT_GET.includes(a)) return json({ error: 'Not available for your access level.' }, 403)
+
+  if (a === 'overview' && limited) {
+    const [st, vw] = await Promise.all([settings(), db().from('dr_viewers').select('id,email,name,company,kind,is_active,facility_ids,show_documents,show_financials,invited_at,last_login_at').neq('email', STAFF_PREVIEW_EMAIL).order('name')])
+    return json({ me: g.email, scope: g.scope, settings: st, folders: [], files: [], viewers: (vw.data || []).map((v: any) => ({ ...v, stats: { views: 0, downloads: 0, logins: 0, last: null } })) })
+  }
+
+  if (a === 'fin-overview') {
+    const [{ data: months }, { data: reports }, { data: vw }] = await Promise.all([
+      db().from('dr_fin_months').select('*').order('month'),
+      db().from('dr_fin_reports').select('*').eq('is_active', true).order('period_end', { ascending: false }),
+      db().from('dr_viewers').select('id,email,name,is_active,show_financials,invited_at,last_login_at').eq('show_financials', true),
+    ])
+    return json({ months: months || [], reports: reports || [], viewers: vw || [] })
+  }
 
   if (a === 'overview') {
     const [st, fo, fi, vw, ev] = await Promise.all([
       settings(),
       db().from('dr_folders').select('*').eq('is_active', true).order('sort').order('name'),
       db().from('dr_files').select('*').eq('is_active', true).order('sort').order('name'),
-      db().from('dr_viewers').select('id,email,name,company,kind,folder_ids,can_download,expires_at,is_active,totp_enabled_at,nda_accepted_at,nda_version,nda_name,locked_until,invited_at,invited_by,last_login_at,notes,created_at,facility_ids,show_documents').order('created_at', { ascending: false }),
+      db().from('dr_viewers').select('id,email,name,company,kind,folder_ids,can_download,expires_at,is_active,totp_enabled_at,nda_accepted_at,nda_version,nda_name,locked_until,invited_at,invited_by,last_login_at,notes,created_at,facility_ids,show_documents,show_financials').order('created_at', { ascending: false }),
       db().from('dr_events').select('viewer_id,event,file_id,created_at').in('event', ['view', 'download', 'login']).order('created_at', { ascending: false }).limit(5000),
     ])
     const stats: Record<string, { views: number; downloads: number; last: string | null; viewers: Set<string> }> = {}
@@ -83,7 +105,7 @@ export async function GET(req: NextRequest, { params }: { params: { action: stri
     }
     const files = ((fi.data || []) as any[]).map(f => ({ ...f, storage_path: undefined, stats: stats[f.id] ? { views: stats[f.id].views, downloads: stats[f.id].downloads, last: stats[f.id].last, people: stats[f.id].viewers.size } : { views: 0, downloads: 0, last: null, people: 0 } }))
     const viewers = ((vw.data || []) as any[]).filter(v => v.email !== STAFF_PREVIEW_EMAIL).map(v => ({ ...v, nda_current: !!v.nda_accepted_at && (v.nda_version || 0) >= st.nda_version, stats: vstats[v.id] || { views: 0, downloads: 0, logins: 0, last: null } }))
-    return json({ me: g.email, settings: st, folders: fo.data || [], files, viewers })
+    return json({ me: g.email, scope: g.scope, settings: st, folders: fo.data || [], files, viewers })
   }
 
   if (a === 'facilities') {
@@ -147,6 +169,7 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
   const g = await gate()
   if (g instanceof NextResponse) return g
   const me = g.email
+  if (g.scope !== 'full' && !CREDIT_POST.includes(params.action)) return json({ error: 'Not available for your access level.' }, 403)
   const a = params.action
   const b = await req.json().catch(() => ({} as any))
 
@@ -219,6 +242,80 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
     const { data: f } = await db().from('dr_files').select('name').eq('id', b.id).maybeSingle()
     await db().from('dr_files').update({ is_active: false }).eq('id', b.id)
     await audit(me, 'file_removed', {}, req, { file_id: b.id, file_name: (f as any)?.name || null })
+    return json({ ok: true })
+  }
+
+  if (a === 'fin-months-save') {
+    const rows = Array.isArray(b.rows) ? b.rows.slice(0, 60) : []
+    const num = (v: any) => { if (v === '' || v == null) return null; const n = Number(String(v).replace(/[$,\s]/g, '').replace(/^\((.*)\)$/, '-$1')); return Number.isFinite(n) ? Math.round(n * 100) / 100 : null }
+    const clean = rows.filter((r: any) => /^\d{4}-\d{2}-01$/.test(String(r.month || ''))).map((r: any) => ({
+      month: r.month, revenue: num(r.revenue), cogs: num(r.cogs), opex: num(r.opex), other_income: num(r.other_income) ?? 0, net_income: num(r.net_income),
+      source: str(b.source || r.source, 200) || null, updated_by: me, updated_at: new Date().toISOString(),
+    }))
+    if (!clean.length) return json({ error: 'Nothing to save.' }, 400)
+    const { error } = await db().from('dr_fin_months').upsert(clean, { onConflict: 'month' })
+    if (error) return json({ error: error.message }, 400)
+    await audit(me, 'fin_months_saved', { months: clean.map((r: any) => r.month), source: clean[0].source }, req)
+    return json({ ok: true, saved: clean.length })
+  }
+
+  if (a === 'fin-parse') {
+    // Read an uploaded QuickBooks P&L (xlsx/csv) and return the months found. Nothing is saved here.
+    const path = str(b.path, 300)
+    if (!/^files\/\d{4}-\d{2}\/[A-Za-z0-9_-]{24}\.(xlsx|xls|csv)$/.test(path)) return json({ error: 'Upload the QuickBooks Profit & Loss as Excel (.xlsx) or CSV.' }, 400)
+    const { data: blob, error } = await db().storage.from(DR_BUCKET).download(path)
+    if (error || !blob) return json({ error: 'Could not read the upload.' }, 500)
+    try {
+      const wb = XLSX.read(new Uint8Array(await blob.arrayBuffer()), { type: 'array', cellDates: true })
+      const ws = wb.Sheets[wb.SheetNames[0]]
+      const rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, blankrows: false }) as any[][]
+      const out = parseQuickBooksPL(rows)
+      await db().storage.from(DR_BUCKET).remove([path])
+      return json({ ok: true, ...out })
+    } catch { return json({ error: 'Could not read that file. Export the P&L from QuickBooks to Excel and try again.' }, 400) }
+  }
+
+  if (a === 'fin-report-save') {
+    if (!/^\d{4}-\d{2}-01$/.test(String(b.period_end || ''))) return json({ error: 'Pick the last month this report covers.' }, 400)
+    const row: any = { period_end: b.period_end, title: str(b.title, 160) || null, note: str(b.note, 6000) || null, wins: str(b.wins, 4000) || null, updated_at: new Date().toISOString() }
+    if (b.file_path) {
+      if (!/^files\/\d{4}-\d{2}\/[A-Za-z0-9_-]{24}(\.[a-z0-9]{1,8})?$/.test(String(b.file_path))) return json({ error: 'Bad upload.' }, 400)
+      Object.assign(row, { file_path: b.file_path, file_name: str(b.file_name, 200) || null, file_mime: str(b.file_mime, 120) || null, file_size: Number(b.file_size) || null })
+    }
+    if (b.remove_file) Object.assign(row, { file_path: null, file_name: null, file_mime: null, file_size: null })
+    if (b.id && UUID.test(b.id)) {
+      const { error } = await db().from('dr_fin_reports').update(row).eq('id', b.id)
+      if (error) return json({ error: error.message }, 400)
+      await audit(me, 'report_updated', { id: b.id, period_end: row.period_end }, req)
+      return json({ ok: true, id: b.id })
+    }
+    const { data, error } = await db().from('dr_fin_reports').insert({ ...row, created_by: me }).select('id').single()
+    if (error) return json({ error: error.message }, 400)
+    await audit(me, 'report_added', { period_end: row.period_end }, req)
+    return json({ ok: true, id: (data as any).id })
+  }
+
+  if (a === 'fin-report-publish') {
+    if (!UUID.test(b.id || '')) return json({ error: 'Not found.' }, 400)
+    const on = b.publish !== false
+    await db().from('dr_fin_reports').update(on ? { status: 'published', published_at: new Date().toISOString(), published_by: me } : { status: 'draft' }).eq('id', b.id)
+    await audit(me, on ? 'report_published' : 'report_unpublished', { id: b.id }, req)
+    return json({ ok: true })
+  }
+
+  if (a === 'fin-report-remove') {
+    if (!UUID.test(b.id || '')) return json({ error: 'Not found.' }, 400)
+    await db().from('dr_fin_reports').update({ is_active: false, status: 'draft' }).eq('id', b.id)
+    await audit(me, 'report_removed', { id: b.id }, req)
+    return json({ ok: true })
+  }
+
+  if (a === 'fin-access') {
+    if (!UUID.test(b.viewer_id || '')) return json({ error: 'Not found.' }, 400)
+    const { data: v } = await db().from('dr_viewers').select('id,email').eq('id', b.viewer_id).maybeSingle()
+    if (!v) return json({ error: 'Not found.' }, 404)
+    await db().from('dr_viewers').update({ show_financials: b.show_financials !== false }).eq('id', b.viewer_id)
+    await audit(me, b.show_financials !== false ? 'reports_access_given' : 'reports_access_removed', {}, req, { viewer_id: b.viewer_id, email: (v as any).email })
     return json({ ok: true })
   }
 
@@ -332,20 +429,21 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
     const { data: v } = await db().from('dr_viewers').select('*').eq('id', b.id).maybeSingle()
     const vv = v as any
     if (!vv) return json({ error: 'Not found.' }, 404)
+    if (g.scope !== 'full' && !((vv.facility_ids || []).length || vv.show_financials)) return json({ error: 'Not available for your access level.' }, 403)
 
     if (a === 'viewer-invite') {
       if (!vv.is_active) return json({ error: 'Restore this person first.' }, 400)
       const st = await settings()
       const first = esc((vv.name || '').split(' ')[0] || 'there')
-      const dashOnly = vv.show_documents === false && (vv.facility_ids || []).length > 0
+      const dashOnly = vv.show_documents === false && ((vv.facility_ids || []).length > 0 || !!vv.show_financials)
       if (dashOnly) {
         const first0 = esc((vv.name || '').split(' ')[0] || 'there')
-        const html0 = emailShell('Your private credit line dashboard', `<p style="font-size:14px;line-height:1.6;margin:0 0 12px">Hi ${first0}, as promised, you now have a private page where you can follow the credit line in real time: every advance, repayment and fee, the balance owed today and what is still available.</p>
+        const html0 = emailShell('Your private beyondGREEN dashboard', `<p style="font-size:14px;line-height:1.6;margin:0 0 12px">Hi ${first0}, as promised, you now have a private page where you can ${(vv.facility_ids || []).length ? 'follow the credit line in real time: every advance, repayment and fee, the balance owed today and what is still available' : 'see our latest results'}.${vv.show_financials ? ' Our monthly financials and business highlights are posted there as well, so you can review them whenever suits.' : ''}</p>
 <p style="font-size:14px;line-height:1.6;margin:0 0 6px"><b>How sign-in works (every visit):</b></p>
 <ol style="font-size:14px;line-height:1.7;margin:0 0 14px;padding-left:20px"><li>Enter this email address. We email you a one-time code.</li>${st.require_authenticator ? '<li>Enter the code from your authenticator app. The first time, you scan a QR code to set it up.</li>' : '<li>Enter the code. That is all; there is nothing to install.</li>'}</ol>
 <table role="presentation" cellpadding="0" cellspacing="0" style="margin:18px 0"><tr><td style="border-radius:999px;background:#0b8a4f"><a href="${DR_URL}" style="display:inline-block;padding:13px 28px;color:#fff;text-decoration:none;font-size:15px;font-weight:700">Open my dashboard &rarr;</a></td></tr></table>
 <p style="font-size:12.5px;line-height:1.6;margin:0;color:#6b7a71">Access is personal to you and every sign-in is recorded.</p>`)
-        const ok0 = await sendMail([vv.email], 'Your private beyondGREEN credit line dashboard', html0)
+        const ok0 = await sendMail([vv.email], 'Your private beyondGREEN dashboard', html0)
         if (!ok0) return json({ error: 'The invitation email could not be sent. Please try again.' }, 502)
         await db().from('dr_viewers').update({ invited_at: new Date().toISOString(), invited_by: me }).eq('id', vv.id)
         await audit(me, 'viewer_invited', { dashboard_only: true }, req, { viewer_id: vv.id, email: vv.email })
@@ -418,7 +516,7 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
   if (a === 'admin-add') {
     const email = str(b.email, 200).toLowerCase()
     if (!/@(beyondgreenbiotech|byndgrn)\.com$/.test(email)) return json({ error: 'Only beyondGREEN staff emails can manage the data room.' }, 400)
-    await db().from('dr_admins').upsert({ email, name: str(b.name, 80) || null })
+    await db().from('dr_admins').upsert({ email, name: str(b.name, 80) || null, scope: b.scope === 'credit' ? 'credit' : 'full' })
     await audit(me, 'manager_added', { email }, req)
     return json({ ok: true })
   }

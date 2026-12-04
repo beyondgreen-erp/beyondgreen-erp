@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createSupabaseBrowserClient } from '@/lib/supabase'
 import FacilityAdmin from '@/components/dataroom/FacilityAdmin'
+import ReportsAdmin from '@/components/dataroom/ReportsAdmin'
 
 const G = '#037f4c'
 const card = 'bg-white rounded-2xl border border-[#ECEEF3] shadow-sm'
@@ -42,7 +43,11 @@ function Modal({ title, onClose, children, wide }: { title: string; onClose: () 
 export default function DataRoomAdmin() {
   const [d, setD] = useState<any>(null)
   const [err, setErr] = useState('')
-  const [tab, setTab] = useState<'docs' | 'people' | 'credit' | 'activity' | 'settings'>('docs')
+  const [tab, setTab] = useState<'docs' | 'people' | 'credit' | 'reports' | 'activity' | 'settings'>(() => {
+    if (typeof window === 'undefined') return 'docs'
+    const t = new URLSearchParams(window.location.search).get('tab')
+    return (['docs', 'people', 'credit', 'reports', 'activity', 'settings'].includes(t || '') ? t : 'docs') as any
+  })
   const [toast, setToast] = useState('')
   const flash = (m: string) => { setToast(m); setTimeout(() => setToast(''), 3500) }
 
@@ -50,13 +55,27 @@ export default function DataRoomAdmin() {
     const r = await get('overview')
     if (!r.ok) { setErr(r.error || 'Could not load.'); return }
     setErr(''); setD(r)
+    if (r.scope !== 'full') setTab(t => (t === 'credit' || t === 'reports' ? t : 'credit'))
   }, [])
   useEffect(() => { load() }, [load])
+
+  // Shareable staff preview link: /finance/data-room?preview=<viewer id>[&report=<report id>]
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search)
+    const v = q.get('preview'), rep = q.get('report')
+    if (!v) return
+    post('preview', { id: v }).then(r => {
+      if (r.ok) window.location.replace('/dataroom' + (rep ? '?report=' + encodeURIComponent(rep) : ''))
+      else setErr(r.error || 'Could not open the preview.')
+    })
+  }, [])
 
   if (err) return <div className="p-10"><div className={`${card} p-8 max-w-lg`}><i className="ti ti-lock text-[28px] text-gray-400" /><h1 className="text-lg font-semibold mt-2">Data Room</h1><p className="text-sm text-gray-600 mt-1">{err}</p></div></div>
   if (!d) return <div className="p-10 text-sm text-gray-500">Loading the data room…</div>
 
   const active = d.viewers.filter((v: any) => v.is_active)
+  const limited = d.scope && d.scope !== 'full'
+  const TABS = ([['docs', 'Documents', 'ti-files'], ['people', 'People & access', 'ti-users'], ['credit', 'Credit lines', 'ti-building-bank'], ['reports', 'Investor reports', 'ti-report-money'], ['activity', 'Activity log', 'ti-history'], ['settings', 'NDA & settings', 'ti-settings']] as const).filter(([k]) => !limited || k === 'credit' || k === 'reports')
   return (
     <div className="px-6 py-6 max-w-[1400px] mx-auto">
       <div className="flex flex-wrap items-end justify-between gap-3 mb-5">
@@ -64,22 +83,23 @@ export default function DataRoomAdmin() {
           <h1 className="text-[22px] font-bold flex items-center gap-2"><i className="ti ti-shield-lock" style={{ color: G }} />Data Room</h1>
           <p className="text-[13px] text-gray-500">Investors and lenders sign in at <a href={VIEWER_URL} target="_blank" rel="noreferrer" className="underline">{VIEWER_URL.replace('https://', '')}</a> {d.settings.require_authenticator ? ' with an emailed code plus an authenticator app, every time.' : ' with a one-time code emailed to them, every time.'}</p>
         </div>
-        <div className="grid grid-cols-4 gap-2 text-center">
+        {!limited && <div className="grid grid-cols-4 gap-2 text-center">
           {[['Documents', d.files.length], ['People with access', active.length], ['Views', d.files.reduce((t: number, f: any) => t + f.stats.views, 0)], ['Downloads', d.files.reduce((t: number, f: any) => t + f.stats.downloads, 0)]].map(([l, n]) => (
             <div key={l as string} className={`${card} px-4 py-2`}><p className="text-[18px] font-bold">{n as number}</p><p className="text-[11px] text-gray-500">{l}</p></div>
           ))}
-        </div>
+        </div>}
       </div>
       <div className="flex gap-1 mb-4 border-b border-[#E4E6EE]">
-        {([['docs', 'Documents', 'ti-files'], ['people', 'People & access', 'ti-users'], ['credit', 'Credit lines', 'ti-building-bank'], ['activity', 'Activity log', 'ti-history'], ['settings', 'NDA & settings', 'ti-settings']] as const).map(([k, l, i]) => (
+        {TABS.map(([k, l, i]) => (
           <button key={k} onClick={() => setTab(k)} className={`px-4 py-2.5 text-[14px] -mb-px border-b-2 ${tab === k ? 'border-[#037f4c] text-[#037f4c] font-semibold' : 'border-transparent text-gray-500 hover:text-gray-800'}`}><i className={`ti ${i} mr-1`} />{l}</button>
         ))}
       </div>
-      {tab === 'docs' && <Docs d={d} reload={load} flash={flash} />}
-      {tab === 'people' && <People d={d} reload={load} flash={flash} />}
+      {tab === 'docs' && !limited && <Docs d={d} reload={load} flash={flash} />}
+      {tab === 'people' && !limited && <People d={d} reload={load} flash={flash} />}
       {tab === 'credit' && <FacilityAdmin viewers={d.viewers} flash={flash} reloadAll={load} />}
-      {tab === 'activity' && <Activity d={d} />}
-      {tab === 'settings' && <Settings d={d} reload={load} flash={flash} />}
+      {tab === 'reports' && <ReportsAdmin viewers={d.viewers} flash={flash} reloadAll={load} />}
+      {tab === 'activity' && !limited && <Activity d={d} />}
+      {tab === 'settings' && !limited && <Settings d={d} reload={load} flash={flash} />}
       {toast && <div className="fixed bottom-6 right-6 z-50 bg-[#1A1D2E] text-white text-[13px] px-4 py-3 rounded-xl shadow-lg">{toast}</div>}
     </div>
   )
