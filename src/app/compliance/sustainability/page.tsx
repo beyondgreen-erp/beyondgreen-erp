@@ -4,7 +4,7 @@ export const dynamic = 'force-dynamic'
 import { useEffect, useMemo, useState } from 'react'
 import { ResponsiveContainer, BarChart, Bar, LineChart, Line, ComposedChart, XAxis, YAxis, Tooltip, CartesianGrid, Legend, PieChart, Pie, Cell } from 'recharts'
 import { createSupabaseBrowserClient } from '@/lib/supabase'
-import { SKU_KEYS, SusMonth, Settings, computeTotals, periodsAvailable, inPeriod, missingFor, fmt, skuField } from '@/lib/sustainability'
+import { SKU_KEYS, SusMonth, Settings, ErpMonth, computeTotals, periodsAvailable, inPeriod, missingFor, fmt, skuField, mergeWalmartFromErp, plantTotals } from '@/lib/sustainability'
 
 const sb = createSupabaseBrowserClient()
 const GREEN = '#00753A', DARK = '#0B3D2E', INK = '#1A1D2E', MUTED = '#6B7280'
@@ -60,7 +60,8 @@ const NUM_FIELDS: { key: keyof SusMonth; label: string; hint: string }[] = [
 ]
 
 export default function SustainabilityPage() {
-  const [months, setMonths] = useState<SusMonth[]>([])
+  const [rawMonths, setRawMonths] = useState<SusMonth[]>([])
+  const [erp, setErp] = useState<ErpMonth[]>([])
   const [settings, setSettings] = useState<Settings>({})
   const [requests, setRequests] = useState<any[]>([])
   const [period, setPeriod] = useState<string>('')
@@ -80,18 +81,27 @@ export default function SustainabilityPage() {
       sb.auth.getUser(),
     ])
     if (a.error) { setErr(a.error.message); return }
-    setMonths((a.data || []) as SusMonth[])
+    setRawMonths((a.data || []) as SusMonth[])
     const s: Settings = {}; for (const r of (b.data || []) as any[]) s[r.key] = r.value
     setSettings(s)
     setRequests(c.data || [])
     setMe(u.data.user?.email || '')
+    const start = (s.erp?.movements_start as string) || '2026-08-01'
+    const end = new Date(); end.setUTCMonth(end.getUTCMonth() + 1)
+    const { data: e } = await sb.rpc('sus_erp_months', { p_start: start, p_end: end.toISOString().slice(0, 10) })
+    setErp(((e as ErpMonth[]) || []).filter(x => x.lines || x.walmart || x.ship))
   }
   useEffect(() => { load() }, [])
 
+  const merged = useMemo(() => mergeWalmartFromErp(rawMonths, erp, (settings.erp?.walmart_entries_start as string) || '2026-10-19'), [rawMonths, erp, settings])
+  const months = merged.months
   const periods = useMemo(() => periodsAvailable(months), [months])
   const cur = useMemo(() => periods.find(p => p.label === period) || periods.find(p => p.label === (settings.period?.label || '').slice(0, 6)) || periods[0], [periods, period, settings])
   const pm = useMemo(() => cur ? months.filter(m => inPeriod(m, cur)) : [], [months, cur])
   const t = useMemo(() => computeTotals(pm, settings), [pm, settings])
+  const erpPm = useMemo(() => cur ? erp.filter(e => e.month >= cur.start && e.month <= cur.end) : [], [erp, cur])
+  const plant = useMemo(() => plantTotals(erpPm, settings), [erpPm, settings])
+  const erpCoverage = erpPm.filter(e => e.lines && e.lines.length).map(e => e.month)
   const prevLabel = cur ? `FY${Number(cur.label.slice(2)) - 1}` : ''
   const prev = settings.prior_years?.[prevLabel]
   const prevMonths = useMemo(() => { if (!cur) return []; const p = { start: `${Number(cur.start.slice(0, 4)) - 1}-10-01`, end: `${Number(cur.end.slice(0, 4)) - 1}-09-30` }; return months.filter(m => inPeriod(m, p)) }, [months, cur])
@@ -166,7 +176,7 @@ export default function SustainabilityPage() {
           <div className="flex-1 min-w-0">
             <p className="text-xs uppercase tracking-widest text-white/70">Compliance · Sustainability portal · Walmart Project Gigaton</p>
             <h1 className="text-2xl sm:text-3xl font-bold mt-1">{fmt.int(t.srps)} shelf-ready cases, {fmt.n1(t.scope12)} MT CO2e, 0 MT plastic packaging</h1>
-            <p className="text-sm text-white/85 mt-1">{cur.label}: {fmt.month(cur.start)} to {fmt.month(cur.end)} · {pm.filter(m => m.srps_total > 0).length} of 12 months with production data · {fmt.int(t.packs)} consumer packs · {fmt.n1(t.paperMt)} MT fiber packaging, {fmt.pct(t.recycledShare)} recycled</p>
+            <p className="text-sm text-white/85 mt-1">{cur.label}: {fmt.month(cur.start)} to {fmt.month(cur.end)} · {pm.filter(m => m.srps_total > 0).length} of 12 months with production data · {fmt.int(t.packs)} consumer packs · {fmt.n1(t.paperMt)} MT fiber packaging, {fmt.pct(t.recycledShare)} recycled{merged.erpMonths.size ? ` · ${merged.erpMonths.size} month${merged.erpMonths.size > 1 ? 's' : ''} of SRPs read live from the ERP Walmart board` : ''}</p>
             <div className="flex flex-wrap gap-2 mt-3 items-center">
               <select value={cur.label} onChange={e => setPeriod(e.target.value)} className="text-xs font-semibold bg-white/15 hover:bg-white/25 px-3 py-1.5 rounded-lg text-white outline-none">
                 {periods.map(p => <option key={p.label} value={p.label} className="text-black">{p.label} ({fmt.month(p.start)} to {fmt.month(p.end)})</option>)}
@@ -189,7 +199,7 @@ export default function SustainabilityPage() {
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-4">
         <Tile icon="ti-box" label="SRPs produced" value={fmt.int(t.srps)} sub={`${fmt.int(t.packs)} consumer packs · ${fmt.int(t.pieces / 1e6)}M pieces`} />
         <Tile icon="ti-bolt" label="Grid electricity" value={`${fmt.int(t.kwh / 1000)} MWh`} sub={`${fmt.n2(t.kwhPerSrp)} kWh per SRP${prevKwh ? ` · ${t.kwh >= prevKwh ? '+' : ''}${Math.round((t.kwh / prevKwh - 1) * 100)}% vs ${prevLabel}` : ''}`} tone={prevKwh && t.kwh > prevKwh * 1.1 ? 'warn' : undefined} />
-        <Tile icon="ti-flame" label="Scope 1 + 2" value={`${fmt.n1(t.scope12)} MT`} sub={`Scope 1 ${fmt.n2(t.scope1)} · Scope 2 ${fmt.n1(t.scope2Location)} location / ${fmt.n1(t.scope2Market)} market`} />
+        <Tile icon="ti-flame" label="Scope 1 + 2" value={`${fmt.n1(t.scope12)} MT`} sub={`Scope 1 ${fmt.n2(t.scope1)} · Scope 2 ${fmt.n1(t.scope2Location)} location / ${fmt.n1(t.scope2Market)} market · site-wide, all customers`} />
         <Tile icon="ti-recycle" label="Recycled content" value={fmt.pct(t.recycledShare)} sub={`${fmt.n1(t.recycledMt)} of ${fmt.n1(t.paperMt)} MT fiber · 0 MT plastic`} tone="good" />
         <Tile icon="ti-droplet" label="Water" value={`${fmt.int(t.waterGal / 1000)}k gal`} sub={`${fmt.n1(t.waterCcf)} CCF metered`} />
         <Tile icon="ti-leaf" label="Avoided vs plastic" value={`${fmt.int(t.avoidedVsPp)} to ${fmt.int(t.avoidedVsPs)} MT`} sub="CO2e avoided vs PP and PS cutlery, estimate" tone="good" />
@@ -269,6 +279,61 @@ export default function SustainabilityPage() {
         </Card>
       </div>
 
+      {/* Whole plant from the ERP */}
+      <div className="bg-white rounded-2xl border border-[#E4E6EE] p-4 mb-4">
+        <div className="mb-3">
+          <h2 className="font-semibold text-[#1A1D2E]">Whole plant, straight from the ERP (all customers)</h2>
+          <p className="text-xs text-gray-500">Every production posting (bags, straws, cutlery for every customer, molding) turned into kilograms with the piece weights and BOM recipes, plus shipped value by customer. Covers {erpCoverage.length ? `${fmt.month(erpCoverage[0])} to ${fmt.month(erpCoverage[erpCoverage.length - 1])}` : 'no months yet'} of {cur.label}; months before the ERP went live are only in the Walmart dashboards above.</p>
+        </div>
+        {!erpPm.length ? <p className="text-sm text-gray-400">No ERP postings in this period.</p> : (
+          <>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-4">
+              <Tile icon="ti-weight" label="Finished goods made" value={`${fmt.n1(plant.fgKg / 1000)} MT`} sub={`${plant.lines.length} product lines`} />
+              <Tile icon="ti-droplet-half-2" label="Resin in those goods" value={`${fmt.n1(plant.resinKg / 1000)} MT`} sub={`${fmt.pct(plant.recycledShare)} regrind (recycled)`} tone="good" />
+              <Tile icon="ti-cloud" label="Scope 3 Cat 1, plant" value={`${fmt.n1(plant.scope3Cat1)} MT CO2e`} sub="Resin by family x factor" />
+              <Tile icon="ti-building-store" label="Walmart share of sales" value={fmt.pct(plant.wmShare)} sub={`${fmt.usd(plant.wmValue)} of ${fmt.usd(plant.totalValue)} shipped · Climate Footprint Q4`} tone="good" />
+              <Tile icon="ti-truck" label="Shipments" value={fmt.int(plant.shipments)} sub={`${plant.customers.length}+ customers`} />
+              <Tile icon="ti-alert-circle" label="SKUs missing a weight" value={String(plant.lines.reduce((a, l) => a + l.missing.length, 0))} sub="Add the weight on the Inventory board" tone={plant.lines.some(l => l.missing.length) ? 'warn' : 'good'} />
+            </div>
+            <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
+              <div>
+                <p className="text-sm font-semibold text-[#1A1D2E] mb-1">Production by line (kg per month)</p>
+                <div style={{ height: 220 }}>
+                  <ResponsiveContainer><BarChart data={erpPm.map(e => ({ name: fmt.month(e.month), ...Object.fromEntries((e.lines || []).map(l => [l.line, l.kg])) }))}><CartesianGrid strokeDasharray="3 3" stroke="#EEF0F4" /><XAxis dataKey="name" tick={{ fontSize: 11 }} /><YAxis tick={{ fontSize: 11 }} /><Tooltip formatter={(v: any) => `${fmt.int(Number(v))} kg`} /><Legend wrapperStyle={{ fontSize: 10 }} itemSorter={null} formatter={legendText} />
+                    {plant.lines.map((l, i) => <Bar key={l.line} dataKey={l.line} stackId="a" fill={['#0B3D2E', '#00A84F', '#1E5EFF', '#B45309', '#7AA2FF', '#9CA3AF'][i % 6]} />)}
+                  </BarChart></ResponsiveContainer>
+                </div>
+              </div>
+              <div>
+                <p className="text-sm font-semibold text-[#1A1D2E] mb-1">Resin by family (kg per month, from the BOM)</p>
+                <div style={{ height: 220 }}>
+                  <ResponsiveContainer><BarChart data={erpPm.map(e => ({ name: fmt.month(e.month), ...Object.fromEntries((e.resin || []).map(r => [r.family, r.kg])) }))}><CartesianGrid strokeDasharray="3 3" stroke="#EEF0F4" /><XAxis dataKey="name" tick={{ fontSize: 11 }} /><YAxis tick={{ fontSize: 11 }} /><Tooltip formatter={(v: any) => `${fmt.int(Number(v))} kg`} /><Legend wrapperStyle={{ fontSize: 10 }} itemSorter={null} formatter={legendText} />
+                    {plant.resinRows.map((r, i) => <Bar key={r.family} dataKey={r.family} stackId="a" fill={['#0B3D2E', '#00753A', '#5CC97A', '#B9E2C4', '#1E5EFF', '#B45309', '#9CA3AF'][i % 7]} />)}
+                  </BarChart></ResponsiveContainer>
+                </div>
+              </div>
+              <div className="text-xs">
+                <p className="text-sm font-semibold text-[#1A1D2E] mb-1">Shipped value by customer, {cur.label}</p>
+                <table className="w-full"><tbody>
+                  {plant.customers.map(c => <tr key={c.name} className="border-b border-[#F3F4F8]"><td className="py-1 pr-2 truncate max-w-[200px]">{c.name}</td><td className="py-1 text-right font-semibold">{fmt.usd(c.value)}</td><td className="py-1 pl-2 text-right text-gray-500">{fmt.pct(plant.totalValue ? c.value / plant.totalValue : 0)}</td></tr>)}
+                </tbody></table>
+                <p className="text-sm font-semibold text-[#1A1D2E] mt-3 mb-1">Components consumed, {cur.label}</p>
+                <table className="w-full"><tbody>
+                  {plant.packaging.map(p => <tr key={p.kind} className="border-b border-[#F3F4F8]"><td className="py-1 pr-2">{p.kind}</td><td className="py-1 text-right font-semibold">{fmt.int(p.units)}</td></tr>)}
+                </tbody></table>
+                {plant.lines.some(l => l.missing.length) && <p className="mt-2 text-amber-700">No piece weight yet: {plant.lines.flatMap(l => l.missing).join(', ')}. These count in units and pieces but not in kilograms until a weight is added on the Inventory board.</p>}
+              </div>
+            </div>
+            <div className="mt-3 overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead><tr className="text-gray-500 text-left border-b border-[#EEF0F4]"><th className="py-1.5 pr-2">Line</th><th className="pr-2 text-right">Units</th><th className="pr-2 text-right">Pieces</th><th className="pr-2 text-right">kg</th><th className="pr-2 text-right">Share of mass</th></tr></thead>
+                <tbody>{plant.lines.map(l => <tr key={l.line} className="border-b border-[#F3F4F8]"><td className="py-1.5 pr-2 font-semibold">{l.line}</td><td className="pr-2 text-right">{fmt.int(l.units)}</td><td className="pr-2 text-right">{fmt.int(l.pieces)}</td><td className="pr-2 text-right">{fmt.int(l.kg)}</td><td className="pr-2 text-right">{fmt.pct(plant.fgKg ? l.kg / plant.fgKg : 0)}</td></tr>)}</tbody>
+              </table>
+            </div>
+          </>
+        )}
+      </div>
+
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 mb-4">
         <Card title="Water" sub="Metered use by bill month (CCF). Bills are irregular; the closed-loop process water is not metered yet.">
           <div style={{ height: 200 }}>
@@ -305,7 +370,7 @@ export default function SustainabilityPage() {
                 <tbody>
                   {pm.map(m => (
                     <tr key={m.month} onClick={() => openForm(m.month)} className="border-b border-[#F3F4F8] hover:bg-[#F5F6FA] cursor-pointer">
-                      <td className="py-1.5 pr-2 font-semibold">{fmt.month(m.month)}</td><td className="pr-2 text-right">{fmt.int(m.srps_total)}</td><td className="pr-2 text-right">{m.kwh == null ? <span className="text-red-500">missing</span> : fmt.int(m.kwh)}</td><td className="pr-2 text-right">{m.water_ccf == null ? '-' : m.water_ccf}</td><td className="pr-2 text-right">{m.propane_gal != null ? `${fmt.n1(m.propane_gal)} gal` : m.propane_usd != null ? fmt.usd(m.propane_usd) : '-'}</td><td className="pr-2 text-right">{m.resin_ia_lb == null ? '-' : fmt.int(m.resin_ia_lb)}</td><td className="pr-2 text-right">{m.resin_pla_lb == null ? '-' : fmt.int(m.resin_pla_lb)}</td><td className="pr-2 text-right">{m.bottles_avoided ?? '-'}</td><td className="pr-2 text-right">{m.food_waste_lb ?? '-'}</td><td className="pr-2 text-gray-500 max-w-[180px] truncate">{m.production_source || ''}</td><td className="text-gray-500">{(m.entered_by || '').split('@')[0]}</td>
+                      <td className="py-1.5 pr-2 font-semibold">{fmt.month(m.month)}{merged.erpMonths.has(m.month) && <span className="ml-1 text-[9px] font-bold px-1 rounded bg-[#E9F5EE] text-[#00753A]" title="SRPs come from the ERP Walmart board">ERP{merged.partial.has(m.month) ? " partial" : ""}</span>}</td><td className="pr-2 text-right">{fmt.int(m.srps_total)}</td><td className="pr-2 text-right">{m.kwh == null ? <span className="text-red-500">missing</span> : fmt.int(m.kwh)}</td><td className="pr-2 text-right">{m.water_ccf == null ? '-' : m.water_ccf}</td><td className="pr-2 text-right">{m.propane_gal != null ? `${fmt.n1(m.propane_gal)} gal` : m.propane_usd != null ? fmt.usd(m.propane_usd) : '-'}</td><td className="pr-2 text-right">{m.resin_ia_lb == null ? '-' : fmt.int(m.resin_ia_lb)}</td><td className="pr-2 text-right">{m.resin_pla_lb == null ? '-' : fmt.int(m.resin_pla_lb)}</td><td className="pr-2 text-right">{m.bottles_avoided ?? '-'}</td><td className="pr-2 text-right">{m.food_waste_lb ?? '-'}</td><td className="pr-2 text-gray-500 max-w-[180px] truncate">{m.production_source || ''}</td><td className="text-gray-500">{(m.entered_by || '').split('@')[0]}</td>
                     </tr>
                   ))}
                 </tbody>
