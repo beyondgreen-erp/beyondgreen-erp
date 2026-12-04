@@ -20,6 +20,7 @@ import jsPDF from 'jspdf'
 import autoTable from 'jspdf-autotable'
 import '@/lib/pdfSafeText'
 import ItemHistory from '@/components/ItemHistory'
+import PurchaseHistory from '@/components/PurchaseHistory'
 
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unused-vars */
 
@@ -287,7 +288,7 @@ export default function CustomersPage() {
   // Panel
   const [panelOpen, setPanelOpen] = useState(false)
   const [editing, setEditing] = useState<Customer|null>(null)
-  const [activeTab, setActiveTab] = useState<'info'|'contacts'|'activity'|'feed'|'files'|'conversations'|'intake'>('info')
+  const [activeTab, setActiveTab] = useState<'info'|'contacts'|'activity'|'feed'|'files'|'conversations'|'intake'|'history'>('info')
   const [convoCount, setConvoCount] = useState(0)
   // The customer's submitted Credit Application + Onboarding form (public intake). Stored as JSON
   // on customer_intake_submissions; shown read-only so review has every detail the customer sent.
@@ -956,12 +957,13 @@ export default function CustomersPage() {
   const inpSm = 'w-full bg-white border border-[#E4E6EE] text-[#1A1D2E] placeholder-[#9CA3AF] rounded-lg px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-blue-500 transition'
   const sel = inp + ' cursor-pointer'
   const btnGhost = 'flex items-center gap-1.5 text-xs px-3 py-2 rounded-lg border border-[#E4E6EE] bg-white text-gray-600 hover:text-[#1A1D2E] hover:border-gray-300 font-medium transition-colors'
-  const tabs: { key: 'info'|'contacts'|'activity'|'feed'|'files'|'conversations'|'intake'; label: string }[] = [
+  const tabs: { key: 'info'|'contacts'|'activity'|'feed'|'files'|'conversations'|'intake'|'history'; label: string }[] = [
     { key: 'info', label: 'Company Info' },
     ...(intake ? [{ key: 'intake' as const, label: 'Credit App & Onboarding' }] : []),
     { key: 'contacts', label: contacts.length ? 'Contacts (' + contacts.length + ')' : 'Contacts' },
     { key: 'conversations', label: convoCount > 0 ? 'Conversations (' + convoCount + ')' : 'Conversations' },
     { key: 'activity', label: 'Activity' },
+    { key: 'history', label: 'Purchase History' },
     { key: 'feed', label: 'Activity Feed' },
     { key: 'files', label: 'Files & Notes' },
   ]
@@ -1508,6 +1510,9 @@ export default function CustomersPage() {
               </div>)}
             </div>
           )}
+
+          {/* ── TAB: Purchase History (QuickBooks + ERP, reference only) ── */}
+          {activeTab==='history'&&editing&&<PurchaseHistory customerId={editing.id} />}
 
           {/* ── TAB: Activity Feed ── */}
           {activeTab==='feed'&&editing&&(
