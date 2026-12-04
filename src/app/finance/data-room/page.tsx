@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createSupabaseBrowserClient } from '@/lib/supabase'
 import FacilityAdmin from '@/components/dataroom/FacilityAdmin'
 import ReportsAdmin from '@/components/dataroom/ReportsAdmin'
+import ShowcaseAdmin from '@/components/dataroom/ShowcaseAdmin'
 
 const G = '#037f4c'
 const card = 'bg-white rounded-2xl border border-[#ECEEF3] shadow-sm'
@@ -97,7 +98,7 @@ export default function DataRoomAdmin() {
       {tab === 'docs' && !limited && <Docs d={d} reload={load} flash={flash} />}
       {tab === 'people' && !limited && <People d={d} reload={load} flash={flash} />}
       {tab === 'credit' && <FacilityAdmin viewers={d.viewers} flash={flash} reloadAll={load} />}
-      {tab === 'reports' && <ReportsAdmin viewers={d.viewers} flash={flash} reloadAll={load} />}
+      {tab === 'reports' && <><ReportsAdmin viewers={d.viewers} flash={flash} reloadAll={load} /><ShowcaseAdmin flash={flash} /></>}
       {tab === 'activity' && !limited && <Activity d={d} />}
       {tab === 'settings' && !limited && <Settings d={d} reload={load} flash={flash} />}
       {toast && <div className="fixed bottom-6 right-6 z-50 bg-[#1A1D2E] text-white text-[13px] px-4 py-3 rounded-xl shadow-lg">{toast}</div>}

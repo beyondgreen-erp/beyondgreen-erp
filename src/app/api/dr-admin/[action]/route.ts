@@ -12,6 +12,7 @@ import {
 } from '@/lib/dataroom'
 import { computeFacility } from '@/lib/facility'
 import { parseQuickBooksPL } from '@/lib/finreport'
+import { featuredCustomers, customerSuggestions, refreshNews, logoFor } from '@/lib/showcase'
 import * as XLSX from 'xlsx'
 
 export const dynamic = 'force-dynamic'
@@ -32,8 +33,8 @@ function sessionIdOf(token?: string | null): string | null {
 }
 
 // Finance-team managers ("credit" scope) keep only the credit lines and investor reports.
-const CREDIT_GET = ['overview', 'facilities', 'fin-overview']
-const CREDIT_POST = ['facility-save', 'facility-entry-save', 'facility-entry-remove', 'facility-access', 'fin-months-save', 'fin-parse', 'fin-report-save', 'fin-report-publish', 'fin-report-remove', 'fin-access', 'upload-url', 'preview', 'viewer-invite']
+const CREDIT_GET = ['overview', 'facilities', 'fin-overview', 'showcase-overview']
+const CREDIT_POST = ['facility-save', 'facility-entry-save', 'facility-entry-remove', 'facility-access', 'fin-months-save', 'fin-parse', 'fin-report-save', 'fin-report-publish', 'fin-report-remove', 'fin-access', 'upload-url', 'preview', 'viewer-invite', 'featured-save', 'featured-remove', 'news-refresh', 'news-set', 'news-add']
 
 async function gate(): Promise<{ email: string; scope: string } | NextResponse> {
   const sb = await createSupabaseServerClient()
@@ -75,6 +76,15 @@ export async function GET(req: NextRequest, { params }: { params: { action: stri
       db().from('dr_viewers').select('id,email,name,is_active,show_financials,invited_at,last_login_at').eq('show_financials', true),
     ])
     return json({ months: months || [], reports: reports || [], viewers: vw || [] })
+  }
+
+  if (a === 'showcase-overview') {
+    const [featured, suggestions, { data: news }] = await Promise.all([
+      featuredCustomers(true), customerSuggestions().catch(() => []),
+      db().from('dr_news').select('*').order('status').order('published_at', { ascending: false, nullsFirst: false }).limit(200),
+    ])
+    const taken = new Set((featured as any[]).map(f => f.customer_id).filter(Boolean))
+    return json({ featured, suggestions: (suggestions as any[]).filter(x => !taken.has(x.customer_id)).map(x => ({ ...x, logo: x.domain ? logoFor(x.domain) : null })), news: news || [] })
   }
 
   if (a === 'overview') {
@@ -242,6 +252,43 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
     const { data: f } = await db().from('dr_files').select('name').eq('id', b.id).maybeSingle()
     await db().from('dr_files').update({ is_active: false }).eq('id', b.id)
     await audit(me, 'file_removed', {}, req, { file_id: b.id, file_name: (f as any)?.name || null })
+    return json({ ok: true })
+  }
+
+  if (a === 'featured-save') {
+    const name = str(b.name, 120)
+    if (!name) return json({ error: 'Enter the customer name.' }, 400)
+    const domain = str(b.domain, 120).replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/.*$/, '') || null
+    const logo = str(b.logo_url, 500)
+    if (logo && !/^https:\/\//.test(logo)) return json({ error: 'The logo link must start with https://' }, 400)
+    const row: any = { name, domain, logo_url: logo || null, blurb: str(b.blurb, 160) || null, since: /^\d{4}-\d{2}-\d{2}$/.test(String(b.since || '')) ? b.since : null, customer_id: UUID.test(b.customer_id || '') ? b.customer_id : null, is_shown: b.is_shown !== false, sort: Number(b.sort) || 0, updated_at: new Date().toISOString() }
+    if (b.id && UUID.test(b.id)) { await db().from('dr_featured_customers').update(row).eq('id', b.id) } else { await db().from('dr_featured_customers').insert({ ...row, created_by: me }) }
+    await audit(me, 'featured_customer_saved', { name }, req)
+    return json({ ok: true })
+  }
+  if (a === 'featured-remove') {
+    if (!UUID.test(b.id || '')) return json({ error: 'Not found.' }, 400)
+    await db().from('dr_featured_customers').delete().eq('id', b.id)
+    await audit(me, 'featured_customer_removed', { id: b.id }, req)
+    return json({ ok: true })
+  }
+  if (a === 'news-refresh') {
+    const r = await refreshNews()
+    await audit(me, 'news_refreshed', r, req)
+    return json({ ok: true, ...r })
+  }
+  if (a === 'news-set') {
+    if (!UUID.test(b.id || '') || !['shown', 'hidden', 'pending'].includes(b.status)) return json({ error: 'Not found.' }, 400)
+    await db().from('dr_news').update({ status: b.status, updated_at: new Date().toISOString() }).eq('id', b.id)
+    await audit(me, 'news_' + b.status, { id: b.id }, req)
+    return json({ ok: true })
+  }
+  if (a === 'news-add') {
+    const url = str(b.url, 600), title = str(b.title, 300)
+    if (!/^https:\/\//.test(url) || !title) return json({ error: 'Enter the article link (https://) and its title.' }, 400)
+    const { error } = await db().from('dr_news').upsert({ url, title, source: str(b.source, 120) || null, published_at: /^\d{4}-\d{2}-\d{2}$/.test(String(b.date || '')) ? b.date : null, status: 'shown', added_by: me, updated_at: new Date().toISOString() }, { onConflict: 'url' })
+    if (error) return json({ error: error.message }, 400)
+    await audit(me, 'news_added', { url }, req)
     return json({ ok: true })
   }
 

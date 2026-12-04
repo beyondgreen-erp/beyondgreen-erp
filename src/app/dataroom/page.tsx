@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Highlights from '@/components/dataroom/Highlights'
 import FacilityDashboard from '@/components/dataroom/FacilityDashboard'
 import InvestorReport from '@/components/dataroom/InvestorReport'
+import Showcase from '@/components/dataroom/Showcase'
 
 const G = '#0b6b3f'
 const card = 'bg-white rounded-2xl border border-[#E3E8E5] shadow-sm'
@@ -244,6 +245,7 @@ function Room({ me, onLogout, onExpired }: { me: any; onLogout: () => void; onEx
       </div>
       {me?.has_facility && <FacilityDashboard onExpired={onExpired} preview={!!me?.preview} />}
       {me?.show_financials && <InvestorReport onExpired={onExpired} />}
+      {me?.show_financials && <Showcase onExpired={onExpired} />}
       {docs && <>
       <Highlights onDocuments={toDocs} />
       <div ref={docsRef} className="flex flex-wrap items-end justify-between gap-3 mt-10 mb-4 scroll-mt-6">

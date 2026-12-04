@@ -20,6 +20,7 @@ import {
 import { computeFacility } from '@/lib/facility'
 import { buildReport } from '@/lib/finreport'
 import { erpHighlights } from '@/lib/erpHighlights'
+import { shippingFootprint, featuredCustomers, shownNews, CERTIFICATIONS } from '@/lib/showcase'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -169,6 +170,17 @@ export async function GET(req: NextRequest, { params }: { params: { action: stri
     const [report, erp] = await Promise.all([Promise.resolve(buildReport((months || []) as any[], rep.period_end)), erpHighlights().catch(() => null)])
     await logEvent({ viewer_id: v.id, email: v.email, event: 'report_opened', details: { report: rep.id, period_end: rep.period_end }, actor }, req)
     return json({ reports: list.map(r => ({ id: r.id, period_end: r.period_end, title: r.title, status: r.status })), report: { ...rep, data: report }, erp })
+  }
+
+  if (a === 'showcase') {
+    if (!v.show_financials) return json({ error: 'Not found.' }, 404)
+    const [ship, featured, news] = await Promise.all([shippingFootprint().catch(() => null), featuredCustomers().catch(() => []), shownNews().catch(() => [])])
+    await logEvent({ viewer_id: v.id, email: v.email, event: 'showcase_opened', actor }, req)
+    return json({
+      shipping: ship && ship.state_count >= 3 ? ship : null,
+      featured: (featured as any[]).map(f => ({ id: f.id, name: f.name, logo: f.logo, since: f.since, blurb: f.blurb })),
+      news, certifications: CERTIFICATIONS,
+    })
   }
 
   if (a === 'report-file') {
