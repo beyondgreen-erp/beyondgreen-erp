@@ -26,7 +26,8 @@ function addMonths(d: Date, n: number) {
 }
 
 export function computeFacility(f: Facility, entries: Entry[], asOfStr?: string) {
-  const asOf = asOfStr ? parse(asOfStr) : parse(new Date().toISOString())
+  // Today in California, where the books are kept (the server runs on UTC).
+  const asOf = parse(asOfStr || new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' }))
   const pct = Number(f.fee_pct) / 100
   const per = Math.max(1, Number(f.fee_period_months) || 3)
   const list = entries.filter(e => parse(e.entry_date) <= asOf).sort((a, b) => a.entry_date.localeCompare(b.entry_date) || (a.kind === 'advance' ? -1 : 1))
