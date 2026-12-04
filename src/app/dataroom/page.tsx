@@ -6,6 +6,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Highlights from '@/components/dataroom/Highlights'
+import FacilityDashboard from '@/components/dataroom/FacilityDashboard'
 
 const G = '#0b6b3f'
 const card = 'bg-white rounded-2xl border border-[#E3E8E5] shadow-sm'
@@ -193,11 +194,13 @@ function Room({ me, onLogout, onExpired }: { me: any; onLogout: () => void; onEx
   const [q, setQ] = useState('')
   const [open, setOpen] = useState<any>(null)
 
+  const docs = me?.show_documents !== false
   const load = useCallback(async () => {
+    if (!docs) return
     const r = await call('room')
     if (r.status === 401) return onExpired()
     setData(r)
-  }, [onExpired])
+  }, [onExpired, docs])
   useEffect(() => { load() }, [load])
   // Check the session every minute so an expired one ends cleanly.
   useEffect(() => { const t = setInterval(async () => { const r = await call('me'); if (r.stage !== 'full') onExpired() }, 60000); return () => clearInterval(t) }, [onExpired])
@@ -232,12 +235,14 @@ function Room({ me, onLogout, onExpired }: { me: any; onLogout: () => void; onEx
     <Shell wide>
       {me?.preview && <div className="mb-4 rounded-xl bg-amber-50 border border-amber-200 px-4 py-2.5 text-[13px] text-amber-900"><b>Staff preview.</b> This is exactly what an invited investor or lender sees after signing in{me.viewer?.name ? ' (previewing as ' + me.viewer.name + ')' : ''}. Activity is logged as a staff preview.</div>}
       <div className="flex flex-wrap items-end justify-between gap-3 mb-5">
-        <div><h1 className="text-[22px] font-bold">{data?.room_name || me?.room_name}</h1><p className="text-[13px] text-gray-500">Signed in as {me?.viewer?.name || me?.viewer?.email}{me?.viewer?.company ? ' · ' + me.viewer.company : ''}</p></div>
+        <div><h1 className="text-[22px] font-bold">{docs ? (data?.room_name || me?.room_name) : 'Welcome' + (me?.viewer?.name ? ', ' + String(me.viewer.name).split(' ')[0] : '')}</h1><p className="text-[13px] text-gray-500">Signed in as {me?.viewer?.name || me?.viewer?.email}{me?.viewer?.company ? ' · ' + me.viewer.company : ''}</p></div>
         <div className="flex items-center gap-2">
-          {!me?.preview && <a href="/api/dataroom/nda-pdf" target="_blank" rel="noreferrer" className="h-10 px-4 rounded-xl border border-[#D7DED9] bg-white text-[14px] inline-flex items-center"><i className="ti ti-file-certificate mr-1" />My signed NDA</a>}
+          {!me?.preview && docs && <a href="/api/dataroom/nda-pdf" target="_blank" rel="noreferrer" className="h-10 px-4 rounded-xl border border-[#D7DED9] bg-white text-[14px] inline-flex items-center"><i className="ti ti-file-certificate mr-1" />My signed NDA</a>}
           <button onClick={onLogout} className="h-10 px-4 rounded-xl border border-[#D7DED9] bg-white text-[14px]"><i className="ti ti-logout" /> Sign out</button>
         </div>
       </div>
+      {me?.has_facility && <FacilityDashboard onExpired={onExpired} preview={!!me?.preview} />}
+      {docs && <>
       <Highlights onDocuments={toDocs} />
       <div ref={docsRef} className="flex flex-wrap items-end justify-between gap-3 mt-10 mb-4 scroll-mt-6">
         <div><p className="text-[11px] font-bold tracking-[0.15em] text-[#2ABF06]">DOCUMENTS</p><h2 className="text-[20px] font-bold">Financial statements, returns and source files</h2></div>
@@ -269,7 +274,8 @@ function Room({ me, onLogout, onExpired }: { me: any; onLogout: () => void; onEx
           )}
         </section>
       </div>
-      <p className="mt-6 text-[12px] text-gray-500">Confidential. Every view and download is recorded and PDFs carry a watermark with your name and email. Your session ends after 30 minutes without activity.</p>
+      </>}
+      <p className="mt-6 text-[12px] text-gray-500">Confidential. {docs ? 'Every view and download is recorded and PDFs carry a watermark with your name and email. ' : 'Every sign-in is recorded. '}Your session ends after 30 minutes without activity.</p>
       {open && (
         <div className="fixed inset-0 z-50 bg-black/60 flex flex-col" onContextMenu={e => e.preventDefault()}>
           <div className="h-12 bg-white flex items-center justify-between px-4"><p className="font-semibold text-[14px] truncate">{open.name}</p><button onClick={() => setOpen(null)} className="h-8 px-3 rounded-lg border border-[#D7DED9] text-[13px]">Close</button></div>

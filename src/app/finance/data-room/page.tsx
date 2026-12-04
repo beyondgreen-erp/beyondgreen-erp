@@ -6,6 +6,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createSupabaseBrowserClient } from '@/lib/supabase'
+import FacilityAdmin from '@/components/dataroom/FacilityAdmin'
 
 const G = '#037f4c'
 const card = 'bg-white rounded-2xl border border-[#ECEEF3] shadow-sm'
@@ -41,7 +42,7 @@ function Modal({ title, onClose, children, wide }: { title: string; onClose: () 
 export default function DataRoomAdmin() {
   const [d, setD] = useState<any>(null)
   const [err, setErr] = useState('')
-  const [tab, setTab] = useState<'docs' | 'people' | 'activity' | 'settings'>('docs')
+  const [tab, setTab] = useState<'docs' | 'people' | 'credit' | 'activity' | 'settings'>('docs')
   const [toast, setToast] = useState('')
   const flash = (m: string) => { setToast(m); setTimeout(() => setToast(''), 3500) }
 
@@ -70,12 +71,13 @@ export default function DataRoomAdmin() {
         </div>
       </div>
       <div className="flex gap-1 mb-4 border-b border-[#E4E6EE]">
-        {([['docs', 'Documents', 'ti-files'], ['people', 'People & access', 'ti-users'], ['activity', 'Activity log', 'ti-history'], ['settings', 'NDA & settings', 'ti-settings']] as const).map(([k, l, i]) => (
+        {([['docs', 'Documents', 'ti-files'], ['people', 'People & access', 'ti-users'], ['credit', 'Credit lines', 'ti-building-bank'], ['activity', 'Activity log', 'ti-history'], ['settings', 'NDA & settings', 'ti-settings']] as const).map(([k, l, i]) => (
           <button key={k} onClick={() => setTab(k)} className={`px-4 py-2.5 text-[14px] -mb-px border-b-2 ${tab === k ? 'border-[#037f4c] text-[#037f4c] font-semibold' : 'border-transparent text-gray-500 hover:text-gray-800'}`}><i className={`ti ${i} mr-1`} />{l}</button>
         ))}
       </div>
       {tab === 'docs' && <Docs d={d} reload={load} flash={flash} />}
       {tab === 'people' && <People d={d} reload={load} flash={flash} />}
+      {tab === 'credit' && <FacilityAdmin viewers={d.viewers} flash={flash} reloadAll={load} />}
       {tab === 'activity' && <Activity d={d} />}
       {tab === 'settings' && <Settings d={d} reload={load} flash={flash} />}
       {toast && <div className="fixed bottom-6 right-6 z-50 bg-[#1A1D2E] text-white text-[13px] px-4 py-3 rounded-xl shadow-lg">{toast}</div>}

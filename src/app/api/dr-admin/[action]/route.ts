@@ -10,6 +10,7 @@ import {
   db, json, esc, sha, newToken, logEvent, emailShell, sendMail, settings, revokeSessions, setSessionCookie,
   DR_BUCKET, DR_URL, ndaPdf,
 } from '@/lib/dataroom'
+import { computeFacility } from '@/lib/facility'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -59,7 +60,7 @@ export async function GET(req: NextRequest, { params }: { params: { action: stri
       settings(),
       db().from('dr_folders').select('*').eq('is_active', true).order('sort').order('name'),
       db().from('dr_files').select('*').eq('is_active', true).order('sort').order('name'),
-      db().from('dr_viewers').select('id,email,name,company,kind,folder_ids,can_download,expires_at,is_active,totp_enabled_at,nda_accepted_at,nda_version,nda_name,locked_until,invited_at,invited_by,last_login_at,notes,created_at').order('created_at', { ascending: false }),
+      db().from('dr_viewers').select('id,email,name,company,kind,folder_ids,can_download,expires_at,is_active,totp_enabled_at,nda_accepted_at,nda_version,nda_name,locked_until,invited_at,invited_by,last_login_at,notes,created_at,facility_ids,show_documents').order('created_at', { ascending: false }),
       db().from('dr_events').select('viewer_id,event,file_id,created_at').in('event', ['view', 'download', 'login']).order('created_at', { ascending: false }).limit(5000),
     ])
     const stats: Record<string, { views: number; downloads: number; last: string | null; viewers: Set<string> }> = {}
@@ -83,6 +84,19 @@ export async function GET(req: NextRequest, { params }: { params: { action: stri
     const files = ((fi.data || []) as any[]).map(f => ({ ...f, storage_path: undefined, stats: stats[f.id] ? { views: stats[f.id].views, downloads: stats[f.id].downloads, last: stats[f.id].last, people: stats[f.id].viewers.size } : { views: 0, downloads: 0, last: null, people: 0 } }))
     const viewers = ((vw.data || []) as any[]).filter(v => v.email !== STAFF_PREVIEW_EMAIL).map(v => ({ ...v, nda_current: !!v.nda_accepted_at && (v.nda_version || 0) >= st.nda_version, stats: vstats[v.id] || { views: 0, downloads: 0, logins: 0, last: null } }))
     return json({ me: g.email, settings: st, folders: fo.data || [], files, viewers })
+  }
+
+  if (a === 'facilities') {
+    const [{ data: fac }, { data: ent }, { data: vw }] = await Promise.all([
+      db().from('dr_facilities').select('*').eq('is_active', true).order('created_at'),
+      db().from('dr_facility_entries').select('*').eq('is_active', true).order('entry_date'),
+      db().from('dr_viewers').select('id,email,name,company,is_active,facility_ids,show_documents,invited_at,last_login_at').neq('email', STAFF_PREVIEW_EMAIL),
+    ])
+    const facilities = ((fac || []) as any[]).map(f => {
+      const e = ((ent || []) as any[]).filter(x => x.facility_id === f.id)
+      return { ...f, entries: e, summary: computeFacility(f, e), viewers: ((vw || []) as any[]).filter(v => (v.facility_ids || []).includes(f.id)) }
+    })
+    return json({ facilities })
   }
 
   if (a === 'events') {
@@ -208,6 +222,68 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
     return json({ ok: true })
   }
 
+  if (a === 'facility-save') {
+    const num = (v: any, d: number | null = null) => { const n = Number(String(v ?? '').replace(/[$,%\s]/g, '')); return Number.isFinite(n) && String(v ?? '').trim() !== '' ? n : d }
+    const row: any = {
+      name: str(b.name, 120) || 'Line of credit', lender_name: str(b.lender_name, 160) || null,
+      limit_amount: Math.max(0, num(b.limit_amount, 0) as number), fee_pct: Math.max(0, num(b.fee_pct, 4) as number),
+      fee_period_months: Math.min(24, Math.max(1, Math.round(num(b.fee_period_months, 3) as number))),
+      advance_rate_pct: num(b.advance_rate_pct), repayment_terms: str(b.repayment_terms, 2000) || null,
+      note_to_viewer: str(b.note_to_viewer, 2000) || null, updated_at: new Date().toISOString(),
+    }
+    if (b.id && UUID.test(b.id)) {
+      const { error } = await db().from('dr_facilities').update(row).eq('id', b.id)
+      if (error) return json({ error: error.message }, 400)
+      await audit(me, 'facility_updated', row, req)
+      return json({ ok: true, id: b.id })
+    }
+    const { data, error } = await db().from('dr_facilities').insert({ ...row, created_by: me }).select('id').single()
+    if (error) return json({ error: error.message }, 400)
+    await audit(me, 'facility_added', row, req)
+    return json({ ok: true, id: (data as any).id })
+  }
+
+  if (a === 'facility-entry-save') {
+    if (!UUID.test(b.facility_id || '')) return json({ error: 'Pick the credit line.' }, 400)
+    const kind = ['advance', 'repayment', 'fee_payment'].includes(b.kind) ? b.kind : null
+    const amount = Number(String(b.amount ?? '').replace(/[$,\s]/g, ''))
+    if (!kind) return json({ error: 'Pick advance, repayment or fee payment.' }, 400)
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(b.entry_date || ''))) return json({ error: 'Enter the date.' }, 400)
+    if (!(amount > 0)) return json({ error: 'Enter an amount above zero.' }, 400)
+    const row: any = { facility_id: b.facility_id, kind, amount: Math.round(amount * 100) / 100, entry_date: b.entry_date, memo: str(b.memo, 300) || null, reference: str(b.reference, 120) || null, updated_at: new Date().toISOString() }
+    if (b.id && UUID.test(b.id)) {
+      const { error } = await db().from('dr_facility_entries').update(row).eq('id', b.id)
+      if (error) return json({ error: error.message }, 400)
+      await audit(me, 'facility_entry_updated', { ...row, id: b.id }, req)
+      return json({ ok: true })
+    }
+    const { error } = await db().from('dr_facility_entries').insert({ ...row, created_by: me })
+    if (error) return json({ error: error.message }, 400)
+    await audit(me, 'facility_entry_added', row, req)
+    return json({ ok: true })
+  }
+
+  if (a === 'facility-entry-remove') {
+    if (!UUID.test(b.id || '')) return json({ error: 'Not found.' }, 400)
+    await db().from('dr_facility_entries').update({ is_active: false, updated_at: new Date().toISOString() }).eq('id', b.id)
+    await audit(me, 'facility_entry_removed', { id: b.id }, req)
+    return json({ ok: true })
+  }
+
+  if (a === 'facility-access') {
+    // Give or take away one person's view of a credit line, and choose whether they also see the documents.
+    if (!UUID.test(b.viewer_id || '') || !UUID.test(b.facility_id || '')) return json({ error: 'Not found.' }, 400)
+    const { data: v } = await db().from('dr_viewers').select('id,email,facility_ids').eq('id', b.viewer_id).maybeSingle()
+    if (!v) return json({ error: 'Not found.' }, 404)
+    const cur = new Set<string>(((v as any).facility_ids || []) as string[])
+    if (b.grant === false) cur.delete(b.facility_id); else cur.add(b.facility_id)
+    const upd: any = { facility_ids: cur.size ? Array.from(cur) : null }
+    if (typeof b.show_documents === 'boolean') upd.show_documents = b.show_documents
+    await db().from('dr_viewers').update(upd).eq('id', b.viewer_id)
+    await audit(me, b.grant === false ? 'facility_access_removed' : 'facility_access_given', { facility_id: b.facility_id, show_documents: upd.show_documents }, req, { viewer_id: b.viewer_id, email: (v as any).email })
+    return json({ ok: true })
+  }
+
   if (a === 'viewer-save') {
     const email = str(b.email, 200).toLowerCase()
     if (!EMAIL_RE.test(email)) return json({ error: 'Enter a valid email.' }, 400)
@@ -261,6 +337,20 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
       if (!vv.is_active) return json({ error: 'Restore this person first.' }, 400)
       const st = await settings()
       const first = esc((vv.name || '').split(' ')[0] || 'there')
+      const dashOnly = vv.show_documents === false && (vv.facility_ids || []).length > 0
+      if (dashOnly) {
+        const first0 = esc((vv.name || '').split(' ')[0] || 'there')
+        const html0 = emailShell('Your private credit line dashboard', `<p style="font-size:14px;line-height:1.6;margin:0 0 12px">Hi ${first0}, as promised, you now have a private page where you can follow the credit line in real time: every advance, repayment and fee, the balance owed today and what is still available.</p>
+<p style="font-size:14px;line-height:1.6;margin:0 0 6px"><b>How sign-in works (every visit):</b></p>
+<ol style="font-size:14px;line-height:1.7;margin:0 0 14px;padding-left:20px"><li>Enter this email address. We email you a one-time code.</li>${st.require_authenticator ? '<li>Enter the code from your authenticator app. The first time, you scan a QR code to set it up.</li>' : '<li>Enter the code. That is all; there is nothing to install.</li>'}</ol>
+<table role="presentation" cellpadding="0" cellspacing="0" style="margin:18px 0"><tr><td style="border-radius:999px;background:#0b8a4f"><a href="${DR_URL}" style="display:inline-block;padding:13px 28px;color:#fff;text-decoration:none;font-size:15px;font-weight:700">Open my dashboard &rarr;</a></td></tr></table>
+<p style="font-size:12.5px;line-height:1.6;margin:0;color:#6b7a71">Access is personal to you and every sign-in is recorded.</p>`)
+        const ok0 = await sendMail([vv.email], 'Your private beyondGREEN credit line dashboard', html0)
+        if (!ok0) return json({ error: 'The invitation email could not be sent. Please try again.' }, 502)
+        await db().from('dr_viewers').update({ invited_at: new Date().toISOString(), invited_by: me }).eq('id', vv.id)
+        await audit(me, 'viewer_invited', { dashboard_only: true }, req, { viewer_id: vv.id, email: vv.email })
+        return json({ ok: true })
+      }
       const html = emailShell(`You have access to the ${st.room_name}`, `<p style="font-size:14px;line-height:1.6;margin:0 0 12px">Hi ${first}, beyondGREEN biotech has given you secure access to its data room${vv.company ? ' for ' + esc(vv.company) : ''}.</p>
 <p style="font-size:14px;line-height:1.6;margin:0 0 6px"><b>How sign-in works (every visit):</b></p>
 <ol style="font-size:14px;line-height:1.7;margin:0 0 14px;padding-left:20px"><li>Enter this email address. We email you a one-time code.</li>${st.require_authenticator ? '<li>Enter the code from your authenticator app (Google Authenticator, Microsoft Authenticator, Authy or 1Password). The first time, you scan a QR code to set it up.</li>' : '<li>Enter the code. That is all; there is nothing to install.</li>'}<li>The first time, you also accept the confidentiality terms.</li></ol>

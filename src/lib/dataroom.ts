@@ -156,9 +156,10 @@ export type Viewer = {
   totp_secret_enc: string | null; totp_enabled_at: string | null; totp_last_step: number | null
   nda_accepted_at: string | null; nda_version: number | null; failed_count: number; locked_until: string | null
   last_login_at?: string | null
+  facility_ids?: string[] | null; show_documents?: boolean
 }
 export type Session = { id: string; viewer_id: string; stage: string; pending_totp_enc: string | null; preview_by: string | null; created_at: string; last_seen_at: string; expires_at: string }
-const V_COLS = 'id,email,name,company,kind,folder_ids,can_download,expires_at,is_active,totp_secret_enc,totp_enabled_at,totp_last_step,nda_accepted_at,nda_version,failed_count,locked_until,last_login_at'
+const V_COLS = 'id,email,name,company,kind,folder_ids,can_download,expires_at,is_active,totp_secret_enc,totp_enabled_at,totp_last_step,nda_accepted_at,nda_version,failed_count,locked_until,last_login_at,facility_ids,show_documents'
 
 export function viewerBlocked(v: Viewer | null): string | null {
   if (!v || !v.is_active) return 'no-access'

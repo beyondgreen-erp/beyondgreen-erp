@@ -17,6 +17,7 @@ import {
   logEvent, emailShell, sendMail, settings, loadSession, setSessionCookie, failAttempt, viewerBlocked, allowedFolderIds,
   DR_BUCKET, CODE_MIN, MAX_HOURS, ALERT_TO, ndaPdf, type Viewer,
 } from '@/lib/dataroom'
+import { computeFacility } from '@/lib/facility'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -117,8 +118,11 @@ export async function GET(req: NextRequest, { params }: { params: { action: stri
       await logEvent({ viewer_id: v.id, email: v.email, event: 'login', details: { email_code_only: true } }, req)
       s.stage = 'full'
     }
-    const needNda = !s.preview_by && (!v.nda_accepted_at || (v.nda_version || 0) < st.nda_version)
+    // People who only see a credit line dashboard (no documents) skip the document NDA.
+    const docs = v.show_documents !== false
+    const needNda = docs && !s.preview_by && (!v.nda_accepted_at || (v.nda_version || 0) < st.nda_version)
     return json({
+      show_documents: docs, has_facility: !!(v.facility_ids && v.facility_ids.length),
       stage: s.stage, preview: !!s.preview_by, room_name: st.room_name, require_authenticator: st.require_authenticator,
       viewer: { name: v.name, email: v.email, company: v.company },
       totp_enrolled: !!v.totp_enabled_at,
@@ -130,8 +134,27 @@ export async function GET(req: NextRequest, { params }: { params: { action: stri
   if (!sess || sess.s.stage !== 'full') return json({ error: 'Please sign in.' }, 401)
   const { s, v } = sess
   const st = await settings()
-  if (!s.preview_by && (!v.nda_accepted_at || (v.nda_version || 0) < st.nda_version)) return json({ error: 'Please accept the confidentiality terms first.', nda_required: true }, 403)
+  const docs = v.show_documents !== false
+  if (docs && !s.preview_by && (!v.nda_accepted_at || (v.nda_version || 0) < st.nda_version)) return json({ error: 'Please accept the confidentiality terms first.', nda_required: true }, 403)
   const actor = s.preview_by ? 'staff preview: ' + s.preview_by : null
+
+  if (a === 'facility') {
+    const ids = (v.facility_ids || []).filter(Boolean)
+    if (!ids.length) return json({ facilities: [] })
+    const [{ data: fac }, { data: ent }] = await Promise.all([
+      db().from('dr_facilities').select('id,name,lender_name,limit_amount,fee_pct,fee_period_months,advance_rate_pct,repayment_terms,note_to_viewer,updated_at').in('id', ids).eq('is_active', true),
+      db().from('dr_facility_entries').select('id,facility_id,entry_date,kind,amount,memo,reference,updated_at').in('facility_id', ids).eq('is_active', true).order('entry_date'),
+    ])
+    const out = ((fac || []) as any[]).map(f => {
+      const e = ((ent || []) as any[]).filter(x => x.facility_id === f.id)
+      const last = [f.updated_at, ...e.map(x => x.updated_at)].filter(Boolean).sort().pop() || null
+      return { facility: f, summary: computeFacility(f, e), updated_at: last }
+    })
+    await logEvent({ viewer_id: v.id, email: v.email, event: 'facility_opened', actor }, req)
+    return json({ facilities: out })
+  }
+
+  if (!docs && a !== 'nda-pdf') return json({ error: 'Not found.' }, 404)
 
   if (a === 'room') {
     const allowed = await allowedFolderIds(v)
