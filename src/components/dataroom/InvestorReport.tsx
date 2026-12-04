@@ -198,7 +198,6 @@ function Report({ d, onPick }: { d: any; onPick: (id: string) => void }) {
                 ))}</ul>
               </div>
             )}
-            )}
           </div>
           <p className="text-[12px] text-gray-500 mt-2">Updated live from the beyondGREEN ERP: daily ship report, Walmart purchase orders, customers and sales orders. The current month is to date.</p>
         </div>
