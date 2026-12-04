@@ -4,7 +4,7 @@
 import { jsPDF } from 'jspdf'
 import { pcsPerCase as bagPcsPerCase, packPlan as bagPackPlan, metersFor as bagMeters } from '@/lib/bagMath'
 import '@/lib/pdfSafeText'
-import { bi, biBar, drawBiLabel, drawBiHead, es, unitEs } from '@/lib/woSpanish'
+import { bi, biBar, drawBiLabel, drawBiHead, es } from '@/lib/woSpanish'
 import { buildStrawCaseLabels, planLabels as planStrawLabels, type StrawPrint } from '@/lib/strawWoDocs'
 
 export interface PbPrintOrder { id: string; order_number: string | null; po_number: string | null; customer: string | null; ship_to: string | null; ship_date: string | null; status: string | null }
@@ -156,8 +156,7 @@ export function buildPbWorkOrderPdf(d: PbPrint): jsPDF {
           return [b.component, b.name || '', bi(basis), b.uom_type === 'percentage' ? `${fmt(b.qty)}%` : fmt(b.qty), `${fmt(need.qty)} ${need.uom}`]
         }))
     }
-    bar('PRODUCTION LOG (filled in on the floor)')
-    table(['Date', 'Shift / Operator', `${l.uom || 'Units'} made`, 'Cases', 'Scrap', 'Lot #', 'Initials'], [0.12, 0.2, 0.14, 0.11, 0.11, 0.18, 0.14], [], 5, ['', '', `${unitEs(l.uom || 'Units')} producidas`])
+    // Production Log section removed Dec 4, 2026 (Shea): it pushed the work order onto a second page. Production is logged on the board.
     bar('SIGN-OFF')
     row(['Quality Check', ''], ['Checked By', ''])
     row(['Completed By', ''], ['Date', ''])
