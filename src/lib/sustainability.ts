@@ -145,3 +145,71 @@ export const fmt = {
   usd: (n: number) => `$${Math.round(n).toLocaleString('en-US')}`,
   month: (iso: string) => new Date(iso + 'T00:00:00Z').toLocaleDateString('en-US', { month: 'short', year: '2-digit', timeZone: 'UTC' }),
 }
+
+/** Whole-plant month from the ERP (sus_erp_months RPC). */
+export type ErpMonth = {
+  month: string
+  walmart: Record<string, number> | null
+  lines: { line: string; units: number; pieces: number; kg: number; missing_weights: boolean; skus: number; skus_without_weight: string | null }[] | null
+  resin: { family: string; kg: number }[] | null
+  packaging: { kind: string; units: number }[] | null
+  ship: { wm_value: number; total_value: number; wm_shipments: number; shipments: number; customers: number } | null
+  customers: { name: string; value: number }[] | null
+}
+
+/** Merge ERP Walmart SRP counts into the manual months: ERP wins for any month on or after the ERP start date that has entries. */
+export function mergeWalmartFromErp(months: SusMonth[], erp: ErpMonth[], erpStart: string): { months: SusMonth[]; erpMonths: Set<string>; partial: Set<string> } {
+  const byMonth = new Map(erp.map(e => [e.month, e]))
+  const erpMonths = new Set<string>(); const partial = new Set<string>()
+  const out = months.map(m => {
+    const e = byMonth.get(m.month)
+    if (!e?.walmart || m.month < erpStart.slice(0, 7) + '-01') return m
+    const firstFull = erpStart.slice(8, 10) === '01' ? erpStart : new Date(Date.UTC(Number(erpStart.slice(0, 4)), Number(erpStart.slice(5, 7)), 1)).toISOString().slice(0, 10)
+    if (m.month < firstFull && m.srps_total > 0) return m   // manual data covers the partial ERP month
+    if (m.month < firstFull) partial.add(m.month)
+    erpMonths.add(m.month)
+    const w = e.walmart
+    return { ...m, srp_a24: w.A24 || 0, srp_a48: w.A48 || 0, srp_f24: w.F24 || 0, srp_f48: w.F48 || 0, srp_k48: w.K48 || 0, srp_s24: w.S24 || 0, srp_s48: w.S48 || 0,
+      srps_total: (w.A24 || 0) + (w.A48 || 0) + (w.F24 || 0) + (w.F48 || 0) + (w.K48 || 0) + (w.S24 || 0) + (w.S48 || 0), production_source: 'ERP Walmart board' }
+  })
+  // months the ERP knows about but no manual row exists yet
+  for (const e of erp) {
+    if (e.walmart && !out.find(m => m.month === e.month) && e.month >= erpStart.slice(0, 7) + '-01') {
+      const w = e.walmart
+      out.push({ month: e.month, srp_a24: w.A24 || 0, srp_a48: w.A48 || 0, srp_f24: w.F24 || 0, srp_f48: w.F48 || 0, srp_k48: w.K48 || 0, srp_s24: w.S24 || 0, srp_s48: w.S48 || 0,
+        srps_total: Object.values(w).reduce((a, b) => a + (b || 0), 0), kwh: null, water_ccf: null, propane_usd: null, propane_gal: null, resin_ia_lb: null, resin_pla_lb: null,
+        bottles_avoided: null, food_waste_lb: null, corrugate_recycled_mt: null, mixed_recycling_mt: null, production_source: 'ERP Walmart board', notes: null, entered_by: null, updated_at: null })
+      erpMonths.add(e.month)
+    }
+  }
+  return { months: out.sort((a, b) => a.month.localeCompare(b.month)), erpMonths, partial }
+}
+
+/** Whole-plant totals for a set of ERP months. */
+export function plantTotals(erp: ErpMonth[], s: Settings) {
+  const f = s.factors || {}
+  const lines = new Map<string, { units: number; pieces: number; kg: number; missing: Set<string> }>()
+  const resin = new Map<string, number>()
+  const packaging = new Map<string, number>()
+  const customers = new Map<string, number>()
+  let wmValue = 0, totalValue = 0, shipments = 0
+  for (const e of erp) {
+    for (const l of e.lines || []) { const cur = lines.get(l.line) || { units: 0, pieces: 0, kg: 0, missing: new Set<string>() }; cur.units += l.units; cur.pieces += l.pieces; cur.kg += l.kg; (l.skus_without_weight || '').split(',').map(x => x.trim()).filter(Boolean).forEach(x => cur.missing.add(x)); lines.set(l.line, cur) }
+    for (const r of e.resin || []) resin.set(r.family, (resin.get(r.family) || 0) + r.kg)
+    for (const p of e.packaging || []) packaging.set(p.kind, (packaging.get(p.kind) || 0) + p.units)
+    for (const c of e.customers || []) customers.set(c.name, (customers.get(c.name) || 0) + c.value)
+    if (e.ship) { wmValue += e.ship.wm_value || 0; totalValue += e.ship.total_value || 0; shipments += e.ship.shipments || 0 }
+  }
+  const factorFor = (family: string) => /IA/.test(family) ? Number(f.resin_ia_kgco2e_per_kg || 1.5) : /PLA/.test(family) ? Number(f.resin_pla_kgco2e_per_kg || 0.5) : /^FS/.test(family) ? Number(f.resin_fs_kgco2e_per_kg || 1.5) : /^F /.test(family) ? Number(f.resin_f_kgco2e_per_kg || 1.5) : /Regrind/.test(family) ? Number(f.regrind_kgco2e_per_kg || 0.1) : /Additives/.test(family) ? Number(f.additives_kgco2e_per_kg || 2) : 1.5
+  const resinRows = Array.from(resin.entries()).map(([family, kg]) => ({ family, kg, co2: kg * factorFor(family) / 1000 })).sort((a, b) => b.kg - a.kg)
+  const resinKg = resinRows.reduce((a, b) => a + b.kg, 0)
+  const recycledKg = resinRows.filter(r => /Regrind/.test(r.family)).reduce((a, b) => a + b.kg, 0)
+  const fgKg = Array.from(lines.values()).reduce((a, b) => a + b.kg, 0)
+  return {
+    lines: Array.from(lines.entries()).map(([line, v]) => ({ line, ...v, missing: Array.from(v.missing) })).sort((a, b) => b.kg - a.kg),
+    resinRows, resinKg, recycledKg, recycledShare: resinKg ? recycledKg / resinKg : 0, scope3Cat1: resinRows.reduce((a, b) => a + b.co2, 0),
+    packaging: Array.from(packaging.entries()).map(([kind, units]) => ({ kind, units })).sort((a, b) => b.units - a.units),
+    customers: Array.from(customers.entries()).map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value).slice(0, 10),
+    wmValue, totalValue, wmShare: totalValue ? wmValue / totalValue : 0, shipments, fgKg,
+  }
+}
