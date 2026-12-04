@@ -110,7 +110,7 @@ function Report({ d, onPick }: { d: any; onPick: (id: string) => void }) {
           </ResponsiveContainer></div>
         </div>
         <div className={`${card} p-4 sm:p-5`}>
-          <p className="font-semibold text-[15px]">Gross margin by month</p><p className="text-[12px] text-gray-500 mb-2">{R.year}; {prevY} full year was {pct(R.fy_prev.gross_margin)}</p>
+          <p className="font-semibold text-[15px]">Gross margin by month</p><p className="text-[12px] text-gray-500 mb-2">{R.year}, {pct(R.ytd.gross_margin)} year to date</p>
           <div className="h-[260px]"><ResponsiveContainer>
             <LineChart data={monthly} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
               <CartesianGrid stroke={GRID} vertical={false} /><XAxis dataKey="label" tick={{ fontSize: 11 }} /><YAxis tickFormatter={(v: any) => v + '%'} tick={{ fontSize: 11 }} width={44} domain={[0, 'auto']} />
@@ -189,7 +189,7 @@ function Report({ d, onPick }: { d: any; onPick: (id: string) => void }) {
               </div>
             )}
           </div>
-          <p className="text-[12px] text-gray-500 mt-2">Updated live from the beyondGREEN ERP. The current month is month to date.</p>
+          <p className="text-[12px] text-gray-500 mt-2">Updated live from the beyondGREEN ERP.</p>
         </div>
       )}
     </section>

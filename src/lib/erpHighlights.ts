@@ -36,7 +36,7 @@ export async function erpHighlights() {
   // Orders booked by month (last 6 full and current month).
   const byMonth: Record<string, { value: number; orders: number }> = {}
   for (const o of live) { const k = String(o.order_date).slice(0, 7); (byMonth[k] ||= { value: 0, orders: 0 }); byMonth[k].value += val(o); byMonth[k].orders++ }
-  const months = Object.keys(byMonth).sort().slice(-6).map(k => ({ month: k, label: new Date(k + '-01T12:00:00Z').toLocaleDateString('en-US', { month: 'short' }), value: Math.round(byMonth[k].value), orders: byMonth[k].orders }))
+  const months = Object.keys(byMonth).sort().slice(-7).map(k => ({ month: k, label: new Date(k + '-01T12:00:00Z').toLocaleDateString('en-US', { month: 'short' }), value: Math.round(byMonth[k].value), orders: byMonth[k].orders }))
 
   // Product lines over the last 90 days, by order value.
   const ids = last90.map(o => o.id)
@@ -74,5 +74,5 @@ export async function erpHighlights() {
   // Only show the order trend if the latest full month is at or above the first month shown.
   const full = months.filter(m => m.month < iso(today).slice(0, 7))
   const trendOk = full.length >= 3 && full[full.length - 1].value >= full[0].value
-  return { as_of: iso(today), items, product_lines, orders_by_month: trendOk ? months : [] }
+  return { as_of: iso(today), items, product_lines, orders_by_month: trendOk ? full : [] }
 }
