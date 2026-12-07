@@ -395,7 +395,7 @@ export function buildPackingList(
     const bw = c.boxWeight || 0
     const sameWt = (c.boxes && c.boxes.length && c.boxes.every(b => (b.weight || 0) === (c.boxes![0].weight || 0))) ? (c.boxes[0].weight || 0) : 0
     // Freight shipments have no box sizes — leave the box columns blank (not "mixed").
-    const rowHasDims = !!(c.boxDims && String(c.boxDims).trim()) || !!(c.boxes && c.boxes.some(b => b.dims && String(b.dims).trim()))
+    const rowHasDims = !(!boxMode && pallets && pallets.length) && (!!(c.boxDims && String(c.boxDims).trim()) || !!(c.boxes && c.boxes.some(b => b.dims && String(b.dims).trim())))
     const cells = boxMode ? [
       c.sku, c.description || '', c.uom || 'Case',
       String(Math.round(ord)), String(Math.round(shipped)),
@@ -435,7 +435,9 @@ export function buildPackingList(
   // Only when actual box sizes were entered (parcel shipments). Freight ships on
   // pallets with no per-box sizes, so this whole section is skipped for freight.
   const hasDims = (c: PackListCase) => !!(c.boxDims && String(c.boxDims).trim()) || !!(c.boxes && c.boxes.some(b => b.dims && String(b.dims).trim()))
-  const anyBoxDetail = ordered.some(c => {
+  // A freight shipment (pallets, no parcel boxes) shows the pallet detail only.
+  const freightOnly = !boxMode && !!(pallets && pallets.length)
+  const anyBoxDetail = !freightOnly && ordered.some(c => {
     const n = c.caseCount || (c.boxes ? c.boxes.length : 0)
     const mixed = (c.boxes && c.boxes.length > 1) && !c.boxDims
     return (mixed || n > 1) && hasDims(c)
