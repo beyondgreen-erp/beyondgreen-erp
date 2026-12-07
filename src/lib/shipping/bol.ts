@@ -393,6 +393,7 @@ export function buildPackingList(
     const ord = c.orderedUnits ?? c.units ?? shipped
     const mixed = (c.boxes && c.boxes.length > 1) && !c.boxDims
     const bw = c.boxWeight || 0
+    const sameWt = (c.boxes && c.boxes.length && c.boxes.every(b => (b.weight || 0) === (c.boxes![0].weight || 0))) ? (c.boxes[0].weight || 0) : 0
     // Freight shipments have no box sizes — leave the box columns blank (not "mixed").
     const rowHasDims = !!(c.boxDims && String(c.boxDims).trim()) || !!(c.boxes && c.boxes.some(b => b.dims && String(b.dims).trim()))
     const cells = boxMode ? [
@@ -402,7 +403,7 @@ export function buildPackingList(
       c.sku, c.description || '', c.uom || 'Case',
       String(Math.round(ord)), String(Math.round(shipped)), String(c.caseCount),
       !rowHasDims ? '' : (mixed ? 'mixed' : (c.boxDims || '')),
-      !rowHasDims ? '' : (mixed ? 'mixed' : (bw ? String(+bw.toFixed(1)) : '')),
+      !rowHasDims ? '' : (mixed ? (sameWt ? String(+sameWt.toFixed(1)) : 'mixed') : (bw ? String(+bw.toFixed(1)) : '')),
     ]
     doc.setFontSize(9)
     // Row height grows with the wrapped description so nothing ever overlaps.
@@ -457,10 +458,22 @@ export function buildPackingList(
       doc.text(bdHead, M + 4, y); y += bdHead.length * 11
       doc.setFont('helvetica', 'normal'); doc.setTextColor(60, 64, 78)
       if (mixed && c.boxes) {
+        // Collapse runs of identical cases (same units, size and weight) into one
+        // "Cases a–b" line instead of printing every case on its own row.
+        type Run = { from: number; to: number; units: number; dims: string; weight: number }
+        const runs: Run[] = []
         c.boxes.forEach((b, bi) => {
+          const last = runs[runs.length - 1]
+          const dims = b.dims || ''
+          const wt = b.weight || 0
+          if (last && last.units === b.units && last.dims === dims && last.weight === wt) last.to = bi + 1
+          else runs.push({ from: bi + 1, to: bi + 1, units: b.units, dims, weight: wt })
+        })
+        runs.forEach(r => {
           need(12)
-          const parts = [`${b.units} ${c.uom || 'ea'}`, b.dims || 'no size', b.weight ? `${+b.weight.toFixed(1)} lb` : ''].filter(Boolean)
-          doc.text(`Case ${bi + 1}:  ${parts.join('  ·  ')}`, M + 14, y, { maxWidth: tableW - 20 }); y += 11
+          const parts = [`${r.units} ${c.uom || 'ea'}`, r.dims || 'no size', r.weight ? `${+r.weight.toFixed(1)} lb` : ''].filter(Boolean)
+          const label = r.from === r.to ? `Case ${r.from}:` : `Cases ${r.from}\u2013${r.to}:`
+          doc.text(`${label}  ${parts.join('  ·  ')}`, M + 14, y, { maxWidth: tableW - 20 }); y += 11
         })
       } else {
         const dims = c.boxDims || (c.boxes && c.boxes[0]?.dims) || 'no size'
