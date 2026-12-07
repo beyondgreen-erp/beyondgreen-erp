@@ -1266,7 +1266,9 @@ if (pe) alert('Returned on the order, but stock was not posted: ' + pe.message)
       const m = meta[k] || { uom: r.uom || 'Case', ordered: 0, shipped: 0, description: r.description, boxes: [] }
       m.ordered += r.units || 0
       m.shipped += r.shippedUnits || 0
-      r.boxes.forEach(b => m.boxes.push({ units: b.units || 0, dims: boxDimStr(b), weight: b.weightLb || 0 }))
+      // Box sizes only belong on a parcel shipment. A freight shipment ships on pallets, so any
+      // box size left over from an earlier parcel shipment of this order must not print.
+      r.boxes.forEach(b => m.boxes.push({ units: b.units || 0, dims: parcel ? boxDimStr(b) : '', weight: b.weightLb || 0 }))
       meta[k] = m
     })
     const bySku = new Map<string, PackListCase>()
@@ -1634,6 +1636,11 @@ if (!confirm(`These items are not on order ${o?.order_number || ''}:\n\n${list}\
       // completing (full) shipment — partials are recorded + inventory-deducted but not billed.
       await createShipment({ id: coShipId, delivery_status: 'Shipped', status: newStatus, ai_summary: coSummary || null, total_value: shippedValue > 0 ? shippedValue : undefined })
       await sb.from('sales_orders').update({ status: newStatus, carrier: (shipCarrier || o?.carrier) || null, tracking_number: (shipTracking || o?.tracking_number) || null }).eq('id', activeItem.sales_order_id)
+      // This shipment is done. Clear its saved packing so the next partial shipment of the
+      // order starts clean: no boxes, sizes or pallets carried over from this one.
+      if (autosaveTimer.current) clearTimeout(autosaveTimer.current)
+      packLoadedRef.current = false
+      try { await sb.from('sales_orders').update({ pack_draft: null }).eq('id', activeItem.sales_order_id) } catch { /* */ }
     } catch (e) { alert('Move failed: ' + (e as Error).message); setCoBusy(''); return }
     overrideIds.current = {}
     setOpenId(null); resetPackState(); load()
