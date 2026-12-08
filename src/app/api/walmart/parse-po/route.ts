@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import Anthropic from '@anthropic-ai/sdk'
 import { createSupabaseAdminClient } from '@/lib/supabaseAdmin'
+import { aiErrorMessage } from '@/lib/aiError'
 
 export const maxDuration = 60
 export const dynamic = 'force-dynamic'
@@ -126,6 +127,7 @@ Read ALL line items. Capture UPC/GTIN carefully (they are the most reliable way 
 
     return NextResponse.json({ order, lines })
   } catch (err) {
-    return NextResponse.json({ error: String(err) }, { status: 500 })
+    // Plain-language message (for example "out of credit") instead of the raw AI service error.
+    return NextResponse.json({ error: aiErrorMessage(err, 'Could not read the PO file.') }, { status: 500 })
   }
 }
