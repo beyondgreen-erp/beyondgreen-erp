@@ -46,7 +46,7 @@ export default function DocumentsPage() {
   const [orders, setOrders] = useState<Opt[]>([])
   const [certs, setCerts] = useState<Opt[]>([])
   const [cats, setCats] = useState<string[]>([])
-  const [fileMap, setFileMap] = useState<Record<string, { path: string; name: string }>>({})
+  const [fileMap, setFileMap] = useState<Record<string, { path: string; name: string; at?: string }>>({})
   const [loading, setLoading] = useState(true)
   const [userEmail, setUserEmail] = useState('')
   // navigation
@@ -58,6 +58,7 @@ export default function DocumentsPage() {
   const [sel, setSel] = useState<Set<string>>(new Set())
   const [view, setView] = useState<'board' | 'history'>('board')
   const [layout, setLayoutState] = useState<'grid' | 'list'>('grid')
+  const [sortBy, setSortBy] = useState<'name' | 'newest'>('name')
   const [thumbs, setThumbs] = useState<Record<string, { src: string; url: string }>>({})
   function setLayout(l: 'grid' | 'list') { setLayoutState(l); try { localStorage.setItem('docs.layout', l) } catch { /* ignore */ } }
   // dialogs
@@ -109,8 +110,8 @@ export default function DocumentsPage() {
     setRows((docs as Doc[]) || []); setFolders((fl as Folder[]) || [])
     setCustomers((c as Opt[]) || []); setVendors((v as Opt[]) || []); setOrders((o as Opt[]) || []); setCerts((ce as Opt[]) || [])
     setCats(((dc as any[]) || []).map(x => x.name))
-    const fm: Record<string, { path: string; name: string }> = {}
-    for (const a of (atts as any[]) || []) if (!fm[a.record_id]) fm[a.record_id] = { path: a.storage_path, name: a.file_name }
+    const fm: Record<string, { path: string; name: string; at?: string }> = {}
+    for (const a of (atts as any[]) || []) if (!fm[a.record_id]) fm[a.record_id] = { path: a.storage_path, name: a.file_name, at: a.created_at }
     setFileMap(fm); setLoading(false)
     loadThumbs(sb).then(setThumbs).catch(() => {})
   }
@@ -164,7 +165,29 @@ export default function DocumentsPage() {
     return list
   }, [visible, linkFilter, q, cur, folders, cmap, cemap, vmap, fileMap])
   const subFolders = !q && !linkFilter && cur !== UNFILED ? (kids.get(cur === ALL ? null : cur) || []) : []
-  const listRows = cur === ALL && !q && !linkFilter ? [] : shown
+  const listRowsRaw = cur === ALL && !q && !linkFilter ? [] : shown
+  // When the file was uploaded (the newest attached file, else when the document was created).
+  // Moving a file between folders changes updated_at, so that is not used for "newest".
+  const uploadedAt = (r: Doc) => fileMap[r.id]?.at || r.created_at
+  // Copies of the same file: same folder and the same name once "(1)", "-2", "copy",
+  // the extension and separators are ignored. The newest upload in each set is marked Latest.
+  const dupKey = (r: Doc) => {
+    let t = (r.title || '').toLowerCase().trim().replace(/\.(pdf|ai|eps|png|jpe?g|zip|docx?|xlsx?|svg)$/, '')
+    for (let i = 0; i < 3; i++) t = t.replace(/\s*\([1-3]\)\s*$/, '').replace(/[\s_-]+(copy|final|[1-3])$/, '').trim()
+    return (r.folder_id || '') + '|' + t.replace(/[\s_\-]+/g, ' ').trim()
+  }
+  const dupInfo = useMemo(() => {
+    const groups = new Map<string, Doc[]>()
+    for (const r of visible) { const k = dupKey(r); const g = groups.get(k); if (g) g.push(r); else groups.set(k, [r]) }
+    const info: Record<string, { latest: boolean; count: number }> = {}
+    groups.forEach(g => { if (g.length < 2) return; const sorted = [...g].sort((a, b) => uploadedAt(b).localeCompare(uploadedAt(a))); sorted.forEach((r, i) => { info[r.id] = { latest: i === 0, count: g.length } }) })
+    return info
+  }, [visible, fileMap]) // eslint-disable-line
+  const listRows = sortBy === 'newest' ? [...listRowsRaw].sort((a, b) => uploadedAt(b).localeCompare(uploadedAt(a))) : listRowsRaw
+  const fmtStamp = (iso: string) => new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })
+  const dupBadge = (r: Doc) => { const d = dupInfo[r.id]; if (!d) return null; return d.latest
+    ? <span title={`Newest of ${d.count} copies with this name`} className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-semibold">Latest</span>
+    : <span title={`An older copy. ${d.count} files share this name; the newest is marked Latest.`} className="text-[10px] px-1.5 py-0.5 rounded-full bg-gray-100 text-gray-500">Older copy</span> }
   const curFolder = folders.find(f => f.id === cur) || null
   const crumbs = folderPath(folders, curFolder?.id)
 
@@ -380,6 +403,7 @@ export default function DocumentsPage() {
                 </div>}
                 <div className="relative w-full sm:w-64"><i className="ti ti-search absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm" /><input placeholder="Search every folder…" value={search} onChange={e => setSearch(e.target.value)} className={inp + ' pl-9 py-2'} /></div>
                 <div className="flex items-center rounded-lg border border-[#E4E6EE] p-0.5">
+                  <select value={sortBy} onChange={e => setSortBy(e.target.value as 'name' | 'newest')} title="Sort" className="mr-1 text-xs border border-[#E4E6EE] rounded-md px-1.5 py-1 text-gray-600 bg-white"><option value="name">Name A-Z</option><option value="newest">Newest first</option></select>
                   <button onClick={() => setLayout('grid')} title="Thumbnails" className={`px-2 py-1 rounded-md text-sm ${layout === 'grid' ? 'bg-violet-600 text-white' : 'text-gray-500 hover:text-gray-700'}`}><i className="ti ti-layout-grid" /></button>
                   <button onClick={() => setLayout('list')} title="List" className={`px-2 py-1 rounded-md text-sm ${layout === 'list' ? 'bg-violet-600 text-white' : 'text-gray-500 hover:text-gray-700'}`}><i className="ti ti-list" /></button>
                 </div>
@@ -428,12 +452,14 @@ export default function DocumentsPage() {
                             <button onClick={() => openEdit(r)} className="block w-full text-left px-2.5 py-2">
                               <span className="block text-[13px] font-semibold text-[#1A1D2E] leading-snug line-clamp-2 min-h-[2.4em]">{r.title}{r.version ? <span className="ml-1 text-[10px] text-gray-400 font-mono font-normal">v{r.version}</span> : null}</span>
                               <span className="mt-1 flex items-center gap-1 flex-wrap">
+                                {dupBadge(r)}
                                 <span className="text-[10px] px-1.5 py-0.5 rounded-full border border-[#E4E6EE] text-gray-500 truncate max-w-full">{r.category}</span>
                                 {r.customer_id && cmap[r.customer_id] && <span className="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded-full bg-blue-50 text-blue-700 truncate max-w-full"><i className="ti ti-user" />{cmap[r.customer_id]}</span>}
                                 {r.certification_id && cemap[r.certification_id] && <span className="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 truncate max-w-full"><i className="ti ti-rosette" />{cemap[r.certification_id]}</span>}
                                 {r.status !== 'Active' && <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-gray-100 text-gray-500">{r.status}</span>}
                                 {due && <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-50 text-amber-700">Review due</span>}
                               </span>
+                              <span className="block mt-1 text-[10px] text-gray-400 truncate" title="When this file was uploaded"><i className="ti ti-clock mr-0.5" />{fmtStamp(uploadedAt(r))}</span>
                               {(q || linkFilter) && <span className="block mt-1 text-[10px] text-gray-400 truncate"><i className="ti ti-folder mr-0.5" />{folderLabel(folders, r.folder_id)}</span>}
                             </button>
                           </div>)
@@ -442,20 +468,20 @@ export default function DocumentsPage() {
                   </div>
                 ) : (
                   <div>
-                    <div className="hidden md:grid grid-cols-[28px_1fr_140px_200px_110px_84px] gap-3 px-4 py-2 text-[11px] uppercase tracking-wide text-gray-400 font-semibold bg-[#FAFBFD]">
+                    <div className="hidden md:grid grid-cols-[28px_1fr_140px_200px_150px_84px] gap-3 px-4 py-2 text-[11px] uppercase tracking-wide text-gray-400 font-semibold bg-[#FAFBFD]">
                       <input type="checkbox" checked={allSel} onChange={e => setSel(e.target.checked ? new Set(listRows.map(r => r.id)) : new Set())} />
-                      <span>Name</span><span>Category</span><span>{q || linkFilter || cur === ALL ? 'Folder' : 'Linked to'}</span><span>Updated</span><span />
+                      <span>Name</span><span>Category</span><span>{q || linkFilter || cur === ALL ? 'Folder' : 'Linked to'}</span><span>Uploaded</span><span />
                     </div>
                     <div className="divide-y divide-[#F0F1F5]">
                       {listRows.map(r => {
                         const fi = fileIcon(r), f = resolveFile(r), due = isDueForReview(r.review_date, r.status)
                         return (
                           <div key={r.id} id={'item-' + r.id} draggable onDragStart={e => { const ids = sel.has(r.id) ? Array.from(sel) : [r.id]; e.dataTransfer.setData('text/x-doc-ids', JSON.stringify(ids)); e.dataTransfer.effectAllowed = 'move' }}
-                            className={`grid grid-cols-[28px_1fr_auto] md:grid-cols-[28px_1fr_140px_200px_110px_84px] gap-3 items-center px-4 py-2 hover:bg-[#FAFAFE] ${sel.has(r.id) ? 'bg-violet-50/60' : ''}`}>
+                            className={`grid grid-cols-[28px_1fr_auto] md:grid-cols-[28px_1fr_140px_200px_150px_84px] gap-3 items-center px-4 py-2 hover:bg-[#FAFAFE] ${sel.has(r.id) ? 'bg-violet-50/60' : ''}`}>
                             <input type="checkbox" checked={sel.has(r.id)} onChange={e => setSel(s => { const n = new Set(s); if (e.target.checked) n.add(r.id); else n.delete(r.id); return n })} />
                             <button onClick={() => openEdit(r)} className="flex items-center gap-2.5 min-w-0 text-left">
                               <i className={`ti ${fi.icon} text-xl shrink-0`} style={{ color: fi.color }} />
-                              <span className="min-w-0"><span className="block text-sm font-medium text-[#1A1D2E] truncate">{r.title}{r.version ? <span className="ml-1 text-[10px] text-gray-400 font-mono">v{r.version}</span> : null}</span>
+                              <span className="min-w-0"><span className="flex items-center gap-1.5 text-sm font-medium text-[#1A1D2E] min-w-0"><span className="truncate">{r.title}{r.version ? <span className="ml-1 text-[10px] text-gray-400 font-mono">v{r.version}</span> : null}</span>{dupBadge(r)}</span>
                                 <span className="block text-[11px] text-gray-400 truncate">{f?.name || 'No file attached'}{r.status !== 'Active' ? ` · ${r.status}` : ''}{due ? ' · review due' : ''}{r.ai_summary ? ` · ${r.ai_summary.slice(0, 80)}` : ''}</span></span>
                             </button>
                             <span className="hidden md:block"><span className="text-[11px] px-2 py-0.5 rounded-full border border-[#E4E6EE] text-gray-600">{r.category}</span></span>
@@ -465,7 +491,7 @@ export default function DocumentsPage() {
                                 {r.certification_id && cemap[r.certification_id] && <span className="inline-flex items-center gap-1 text-[11px] px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700"><i className="ti ti-rosette" />{cemap[r.certification_id]}</span>}
                                 {!r.customer_id && !r.certification_id && <span className="text-gray-300">—</span>}</>}
                             </span>
-                            <span className="hidden md:block text-[12px] text-gray-400">{new Date(r.updated_at || r.created_at).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })}</span>
+                            <span className="hidden md:block text-[12px] text-gray-400 leading-tight" title="When this file was uploaded">{fmtStamp(uploadedAt(r))}</span>
                             <span className="flex items-center gap-0.5 justify-end">
                               <button onClick={() => viewFile(r)} disabled={!f} title="View" className="p-1.5 rounded-md text-gray-400 hover:text-violet-600 disabled:opacity-30"><i className="ti ti-eye" /></button>
                               <button onClick={() => downloadDoc(r)} disabled={!f} title="Download" className="p-1.5 rounded-md text-gray-400 hover:text-violet-600 disabled:opacity-30"><i className="ti ti-download" /></button>
