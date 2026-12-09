@@ -81,6 +81,19 @@ export async function erpHighlights() {
   const wmOpen = open.filter(o => /walmart/i.test(String(o.customers?.company_name || ''))).reduce((s, o) => s + val(o), 0)
   const openCustomers = new Set(open.map(o => o.customer_id).filter(Boolean)).size
 
+  // Purchase orders received by month (ERP order book is complete from July 2026), by order date, all customers.
+  const ORDERS_FROM = '2026-07-01'
+  const om: Record<string, { value: number; walmart: number; count: number }> = {}
+  for (const o of live) {
+    const d = String(o.order_date)
+    if (d < ORDERS_FROM || d > iso(today)) continue
+    const k = d.slice(0, 7)
+    om[k] = om[k] || { value: 0, walmart: 0, count: 0 }
+    om[k].value += val(o); om[k].count += 1
+    if (/walmart/i.test(String(o.customers?.company_name || ''))) om[k].walmart += val(o)
+  }
+  const orders_monthly = Object.keys(om).sort().map(k => ({ key: k, label: MON[Number(k.slice(5, 7)) - 1], year: Number(k.slice(0, 4)), value: Math.round(om[k].value), walmart: Math.round(om[k].walmart), count: om[k].count }))
+
   const usdM = (v: number) => v >= 1e6 ? `$${(v / 1e6).toFixed(2)}M` : `$${Math.round(v / 1000).toLocaleString('en-US')}K`
   const items: { key: string; value: string; label: string; sub?: string }[] = []
   if (shippedYtd > 0) items.push({ key: 'shipped', value: usdM(shippedYtd), label: `Product shipped in ${Y}`, sub: halves.recentMonths > 0 && halves.recent / halves.recentMonths > halves.h1 / 6 ? `Monthly average up ${Math.round(((halves.recent / halves.recentMonths) / (halves.h1 / 6) - 1) * 100)}% since July` : undefined })
@@ -91,7 +104,7 @@ export async function erpHighlights() {
   if ((leads30 || 0) >= 10) items.push({ key: 'leads', value: (leads30 as number).toLocaleString('en-US'), label: 'New sales leads in the last 30 days', sub: 'Distributors, private label and website inquiries' })
 
   return {
-    as_of: iso(today), year: Y, items, product_lines, channels,
+    as_of: iso(today), year: Y, items, product_lines, channels, orders_monthly,
     // Running total shipped this year (always rises, month by month; the current month is to date).
     shipped_cumulative: cumulative.length >= 3 ? cumulative : [],
   }
