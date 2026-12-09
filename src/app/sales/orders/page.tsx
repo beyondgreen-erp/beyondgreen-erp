@@ -6,7 +6,7 @@ export const dynamic = 'force-dynamic'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createSupabaseBrowserClient } from '@/lib/supabase'
 import { LINE_STATUSES } from '@/lib/lineStatus'
-import { buildCaseLabels, loadBarcodePng, type CaseLabel } from '@/lib/shipping/labels'
+import { buildCaseLabels, loadBarcodePng, caseContent, type CaseLabel } from '@/lib/shipping/labels'
 import { needsPartNumber, PART_NUMBER_APPROVERS } from '@/lib/partNumber'
 import { useMultiSelect } from '@/hooks/useMultiSelect'
 import BulkActionBar from '@/components/BulkActionBar'
@@ -2309,21 +2309,25 @@ export default function OrdersPage() {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const prodMap: Record<string, any> = {}
     for (let i = 0; i < skus.length; i += 200) {
-      const { data: prods } = await sb.from('products').select('sku, product_name, upc_gtin, case_qty, gtin_image_url').in('sku', skus.slice(i, i + 200))
+      const { data: prods } = await sb.from('products').select('sku, product_name, upc_gtin, case_qty, packs_per_case, unit_of_measure, gtin_image_url').in('sku', skus.slice(i, i + 200))
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       for (const p of ((prods as any[]) || [])) prodMap[String(p.sku).toUpperCase()] = p
     }
     // First pass: resolve per-line case counts + GTIN images.
-    const prepared: { sku: string; p: any; per: number; lineCases: number; gtinImg: string | null; l: any }[] = []  // eslint-disable-line @typescript-eslint/no-explicit-any
+    const prepared: { sku: string; p: any; per: number; word: string; lineCases: number; gtinImg: string | null; l: any }[] = []  // eslint-disable-line @typescript-eslint/no-explicit-any
     for (const l of ls) {
       const sku = String(l.sku).trim()
       const p = prodMap[sku.toUpperCase()]
-      const per = Number(p?.case_qty) || Number(l.qty_per_case) || 0
       const qty = Number(l.quantity ?? l.qty) || 0
-      const lineCases = per > 0 ? Math.max(1, Math.ceil(qty / per)) : 1
+      // A line sold in CASE is already a case count; the label shows what is packed inside
+      // (e.g. 12 Packs per Case). Otherwise group the line's units by the case pack.
+      const cc = caseContent(l.unit_of_measure || p?.unit_of_measure, l.uom_factor, p)
+      const per = cc.caseLine ? cc.per : (Number(p?.case_qty) || Number(l.qty_per_case) || 0)
+      const lineCases = cc.caseLine ? Math.max(1, Math.round(qty)) : (per > 0 ? Math.max(1, Math.ceil(qty / per)) : 1)
+      const word = cc.word
       let gtinImg: string | null = null
       if (p?.gtin_image_url) { try { gtinImg = await loadBarcodePng(p.gtin_image_url) } catch { gtinImg = null } }
-      prepared.push({ sku, p, per, lineCases, gtinImg, l })
+      prepared.push({ sku, p, per, word, lineCases, gtinImg, l })
     }
     // Number cases continuously across the WHOLE order (1..grandTotal),
     // grouped by line so each case keeps its own SKU/part number.
@@ -2333,7 +2337,7 @@ export default function OrdersPage() {
     for (const x of prepared) {
       for (let c = 1; c <= x.lineCases; c++) {
         runningCase++
-        cases.push({ sku: x.sku, description: x.p?.product_name || x.l.description || x.sku, upcGtin: x.p?.upc_gtin || null, customerPartNumber: x.l.our_part_number || null, caseNumber: runningCase, totalCases: grandTotalCases, unitsInCase: x.per || undefined, gtinImageDataUrl: x.gtinImg })
+        cases.push({ sku: x.sku, description: x.p?.product_name || x.l.description || x.sku, upcGtin: x.p?.upc_gtin || null, customerPartNumber: x.l.our_part_number || null, caseNumber: runningCase, totalCases: grandTotalCases, unitsInCase: x.per || undefined, unitLabel: x.per ? x.word : undefined, gtinImageDataUrl: x.gtinImg })
       }
     }
     const doc = buildCaseLabels({ poNumber: order.po_number || order.order_number || '', shipToName: order.customer?.company_name || '', shipToAddress: order.shipping_address || '' }, cases)
