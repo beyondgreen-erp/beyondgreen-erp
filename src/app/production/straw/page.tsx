@@ -202,6 +202,13 @@ export default function StrawProductionPage() {
     if (error) { setFlash('⚠ ' + error.message); return false }
     setFlash(ok(data)); reload(); return true
   }
+  const removeProduct = (wo: string, sku: string, made: number) => {
+    const msg = made > 0
+      ? `Remove ${sku} from this work order? ${fmtN(made)} already logged against it stays in the production log; only the target is removed.`
+      : `Remove ${sku} from this work order?`
+    if (!window.confirm(msg)) return
+    run(() => sb.rpc('straw_wo_set_target', { p_wo: wo, p_sku: sku, p_qty: 0 }) as any, () => `✓ ${sku} removed from the work order.`)
+  }
   const setTarget = (wo: string, sku: string, qty: number) => run(() => sb.rpc('straw_wo_set_target', { p_wo: wo, p_sku: sku, p_qty: qty }) as any, () => `✓ Target for ${sku} set to ${fmtN(qty)} cases.`)
   const delWo = (wo: WO) => { if (!window.confirm(`Delete work order ${wo.wo_code}? Nothing has been logged on it. Its POs go back to "no work order".`)) return; run(() => sb.rpc('straw_wo_delete', { p_wo: wo.id }) as any, () => `🗑 ${wo.wo_code} deleted.`) }
   async function loadPrint(wo: WO): Promise<StrawPrint | null> {
@@ -395,7 +402,7 @@ export default function StrawProductionPage() {
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {canEdit && !done && <button onClick={() => setNewWo({ addTo: wo.id })} className="h-9 px-3 rounded-lg border border-[#E4E6EE] text-xs font-semibold text-gray-600">+ Add PO</button>}
-                  {canEdit && !done && <button onClick={() => setEditTargets(editTargets === wo.id ? null : wo.id)} className="h-9 px-3 rounded-lg border border-[#E4E6EE] text-xs font-semibold text-gray-600">{editTargets === wo.id ? 'Done editing' : '✎ Targets'}</button>}
+                  {canEdit && !done && <button onClick={() => setEditTargets(editTargets === wo.id ? null : wo.id)} className="h-9 px-3 rounded-lg border border-[#E4E6EE] text-xs font-semibold text-gray-600">{editTargets === wo.id ? 'Done editing' : '✎ Products'}</button>}
                   <button onClick={() => setDigital(wo.id)} className="h-9 px-3 rounded-lg text-xs font-bold text-white" style={{ background: ACCENT }} data-ro-ok>📋 Open</button>
                   <button onClick={() => setDetails({ id: wo.id, code: wo.wo_code })} className="h-9 px-3 rounded-lg border border-[#E4E6EE] text-xs font-semibold text-gray-600" data-ro-ok>✎ Details</button>
                   <button onClick={() => printWo(wo)} disabled={busy} className="h-9 px-3 rounded-lg border border-[#E4E6EE] text-xs font-semibold text-gray-600" data-ro-ok>🖨 Work order</button>
@@ -406,7 +413,7 @@ export default function StrawProductionPage() {
                   {canEdit && done && <button onClick={() => reopen(wo)} disabled={busy} className="h-9 px-3 rounded-lg border border-[#E4E6EE] text-xs font-semibold text-gray-600">Reopen</button>}
                 </div>
               </div>
-              {rows.length === 0 && <p className="text-sm text-gray-400">No targets{canEdit && !done ? ' — click ✎ Targets to add.' : '.'}</p>}
+              {rows.length === 0 && <p className="text-sm text-gray-400">No targets{canEdit && !done ? ' — click ✎ Products to add.' : '.'}</p>}
               <div className="space-y-2">
                 {rows.map(r => {
                   const pct = num(r.target_qty) ? Math.min(100, (num(r.made_qty) / num(r.target_qty)) * 100) : 100
@@ -416,7 +423,8 @@ export default function StrawProductionPage() {
                       <div className="w-40 sm:w-56 min-w-0"><p className="font-mono text-[12px] font-semibold text-[#1A1D2E] truncate">{r.sku}</p><p className="text-[10px] text-gray-400 truncate">{r.product_name}</p></div>
                       <div className="flex-1 h-2.5 bg-[#F0F2F6] rounded-full overflow-hidden"><div className="h-full rounded-full" style={{ width: pct + '%', background: num(r.made_qty) >= num(r.target_qty) && num(r.target_qty) > 0 ? '#00c875' : ACCENT }} /></div>
                       {editTargets === wo.id
-                        ? <input type="number" min={0} defaultValue={+(num(r.target_qty) * k).toFixed(3)} onBlur={e => { const v = Number(e.target.value) / k; if (Math.abs(v - num(r.target_qty)) > 1e-6) setTarget(wo.id, r.sku, v) }} className="w-24 h-8 border border-[#E4E6EE] rounded px-2 text-sm text-right" />
+                        ? <><input type="number" min={0} defaultValue={+(num(r.target_qty) * k).toFixed(3)} onBlur={e => { const v = Number(e.target.value) / k; if (Math.abs(v - num(r.target_qty)) > 1e-6) setTarget(wo.id, r.sku, v) }} className="w-24 h-8 border border-[#E4E6EE] rounded px-2 text-sm text-right" />
+                          <button onClick={() => removeProduct(wo.id, r.sku, num(r.made_qty))} disabled={busy} title="Remove this product from the work order" className="shrink-0 h-8 px-2 rounded-lg border border-red-200 text-red-600 text-xs font-bold hover:bg-red-50">✕ Remove</button></>
                         : <>{canEdit && !done && st && num(st.free) > 0.0001 && num(r.target_qty) > num(r.made_qty) && (
                             <button onClick={() => fillFromStock(wo, r, st)} disabled={busy} title="Finished cases are sitting in inventory for this straw. Use them for this work order."
                               className="shrink-0 h-8 px-2 rounded-lg border border-emerald-300 bg-emerald-50 text-[11px] font-bold text-emerald-800 whitespace-nowrap">📦 Use stock ({fmtN(num(st.free) * k)})</button>)}
@@ -651,7 +659,7 @@ function DigitalWo({ sb, wo, rows, pos, steps, stock, canEdit, busy, onClose, on
         <div className="px-5 py-4 space-y-5 overflow-y-auto">
           <div className="flex flex-wrap gap-2">
             {canEdit && !done && <button onClick={onDetails} className={btn}>✎ Edit details</button>}
-            {canEdit && !done && <button onClick={onTargets} className={btn}>✎ Targets</button>}
+            {canEdit && !done && <button onClick={onTargets} className={btn}>✎ Products</button>}
             {canEdit && !done && <button onClick={onSteps} className={btn}>✎ Steps</button>}
             <button onClick={onPrint} disabled={busy} className={btn}>🖨 Download work order</button>
             <button onClick={onLabels} disabled={busy} className={btn}>🏷 Case labels</button>
