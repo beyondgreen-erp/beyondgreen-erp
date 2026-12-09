@@ -27,13 +27,15 @@ export async function erpHighlights() {
   const yStart = `${Y}-01-01`, lyStart = `${Y - 1}-01-01`
   const lyToday = iso(new Date(Date.UTC(Y - 1, today.getUTCMonth(), today.getUTCDate())))
 
-  const [{ data: ship }, { data: wmpo }, { data: orders }, { data: custs }, { count: served }, { count: active }] = await Promise.all([
+  const since30 = new Date(today.getTime() - 30 * 86400000).toISOString()
+  const [{ data: ship }, { data: wmpo }, { data: orders }, { data: custs }, { count: served }, { count: active }, { count: leads30 }] = await Promise.all([
     db().from('daily_ship_report').select('ship_date,amazon,shopify,faire,chewy,b2b').gte('ship_date', yStart).limit(2000),
     db().from('wm_po_history').select('po_number,order_date,ship_date,units_shipped').gte('order_date', yStart).limit(5000),
-    db().from('sales_orders').select('id,customer_id,order_date,status,total,total_amount,total_value,subtotal,archived').gte('order_date', yStart).limit(5000),
+    db().from('sales_orders').select('id,customer_id,order_date,status,total,total_amount,total_value,subtotal,archived,customers(company_name)').gte('order_date', yStart).limit(5000),
     db().from('customers').select('id,first_shipment_date,is_merged').gte('first_shipment_date', lyStart).limit(5000),
     db().from('customers').select('id', { count: 'exact', head: true }).not('is_merged', 'is', true).or('lifetime_spend.gt.0,qb_baseline_spend.gt.0,total_shipments.gt.0'),
     db().from('customers').select('id', { count: 'exact', head: true }).not('is_merged', 'is', true).eq('customer_status', 'Active Customer'),
+    db().from('customers').select('id', { count: 'exact', head: true }).not('is_merged', 'is', true).eq('customer_status', 'Lead').gte('created_at', since30),
   ])
 
   // Shipped value this year, by month and by channel (daily ship report).
@@ -74,7 +76,10 @@ export async function erpHighlights() {
   }
   const lineSum = Object.values(lineTotals).reduce((s, v) => s + v, 0)
   const product_lines = Object.entries(lineTotals).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([name, v]) => ({ name, value: Math.round(v), share: lineSum ? v / lineSum : 0 }))
-  const backlog = live.filter(o => !/shipped|closed|complete/i.test(o.status || '') || /partial/i.test(o.status || '')).reduce((s, o) => s + val(o), 0)
+  const open = live.filter(o => !/shipped|closed|complete/i.test(o.status || '') || /partial/i.test(o.status || ''))
+  const backlog = open.reduce((s, o) => s + val(o), 0)
+  const wmOpen = open.filter(o => /walmart/i.test(String(o.customers?.company_name || ''))).reduce((s, o) => s + val(o), 0)
+  const openCustomers = new Set(open.map(o => o.customer_id).filter(Boolean)).size
 
   const usdM = (v: number) => v >= 1e6 ? `$${(v / 1e6).toFixed(2)}M` : `$${Math.round(v / 1000).toLocaleString('en-US')}K`
   const items: { key: string; value: string; label: string; sub?: string }[] = []
@@ -82,7 +87,8 @@ export async function erpHighlights() {
   if ((served || 0) > 0) items.push({ key: 'served', value: (served as number).toLocaleString('en-US'), label: 'Customers served', sub: active ? `${active} active accounts` : undefined })
   if (newYtd > 0 && newYtd >= newPrev) items.push({ key: 'new', value: String(newYtd), label: `New customers in ${Y}`, sub: newPrev > 0 && newYtd > newPrev ? `Up from ${newPrev} at this point last year` : undefined })
   if (wmUnits > 0) items.push({ key: 'walmart', value: wmUnits.toLocaleString('en-US'), label: `Walmart units shipped in ${Y}`, sub: `${wm.length} purchase orders` })
-  if (backlog > 25000) items.push({ key: 'backlog', value: usdM(backlog), label: 'Open orders in production or awaiting shipment' })
+  if (backlog > 25000) items.push({ key: 'backlog', value: usdM(backlog), label: 'Open orders in production or awaiting shipment', sub: `${open.length} orders from ${openCustomers} customers${wmOpen > 25000 ? `, incl. ${usdM(wmOpen)} Walmart` : ''}` })
+  if ((leads30 || 0) >= 10) items.push({ key: 'leads', value: (leads30 as number).toLocaleString('en-US'), label: 'New sales leads in the last 30 days', sub: 'Distributors, private label and website inquiries' })
 
   return {
     as_of: iso(today), year: Y, items, product_lines, channels,
