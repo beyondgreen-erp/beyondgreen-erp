@@ -67,6 +67,10 @@ function Report({ d, onPick }: { d: any; onPick: (id: string) => void }) {
   if (c.recent_revenue != null && c.recent_revenue > 0) points.push(`${R.recent_label} revenue is up ${pct(c.recent_revenue)} on the same ${R.recent_label === R.last_month_label.split(' ')[0] ? 'month' : 'months'} of ${prevY}.`)
   if (R.best_month) points.push(`${R.best_month.label} ${R.year} was the strongest month of the year at ${usd(R.best_month.revenue)}.`)
   if (R.profitable_months.length) points.push(`Profitable month${R.profitable_months.length > 1 ? 's' : ''} this year: ${R.profitable_months.join(', ')}.`)
+  const ordersVsRev = ((erp?.orders_monthly || []) as any[]).map((o: any) => {
+    const m = o.year === R.year ? R.monthly.find((x: any) => x.label === o.label) : null
+    return { key: o.key, label: o.label, year: o.year, orders: o.value, walmart: o.walmart, revenue: m?.revenue ?? null }
+  })
   const wins = String(rep.wins || '').split('\n').map((s: string) => s.replace(/^[\s•\-*]+/, '').trim()).filter(Boolean)
 
   return (
@@ -95,6 +99,25 @@ function Report({ d, onPick }: { d: any; onPick: (id: string) => void }) {
         <div className={`${card} px-5 py-4 mt-3`}>
           <p className="font-semibold text-[15px] mb-2">What stands out</p>
           <ul className="space-y-1.5 text-[14px] text-gray-800">{points.map(p => <li key={p} className="flex gap-2"><i className="ti ti-trending-up text-[#1E8A05] mt-0.5" />{p}</li>)}</ul>
+        </div>
+      )}
+
+      {ordersVsRev.length >= 3 && (
+        <div className={`${card} p-4 sm:p-5 mt-4`}>
+          <p className="font-semibold text-[15px]">Purchase orders received against revenue shipped</p>
+          <p className="text-[12px] text-gray-500 mb-2">Revenue is recorded when an order ships, so it lags the orders we receive. Orders are live from the ERP by order date; {ordersVsRev[ordersVsRev.length - 1].label} orders are to date.</p>
+          <div className="h-[280px]"><ResponsiveContainer>
+            <BarChart data={ordersVsRev} margin={{ top: 8, right: 8, left: 0, bottom: 0 }} barGap={2}>
+              <CartesianGrid stroke={GRID} vertical={false} /><XAxis dataKey="label" tick={{ fontSize: 11 }} /><YAxis tickFormatter={kM} tick={{ fontSize: 11 }} width={56} />
+              <Tooltip formatter={(v: any) => usd(Number(v))} contentStyle={tip} /><Legend itemSorter={null as any} />
+              <Bar dataKey="orders" name="Purchase orders received" fill={G} radius={[4, 4, 0, 0]} /><Bar dataKey="revenue" name="Revenue shipped (P&L)" fill={GREEN} radius={[4, 4, 0, 0]} />
+            </BarChart>
+          </ResponsiveContainer></div>
+          <div className="overflow-x-auto mt-3"><table className="w-full text-[13px] min-w-[560px]">
+            <thead><tr className="text-[11px] uppercase tracking-wide text-gray-500"><th className="px-3 py-2 text-left">Month</th><th className="px-3 py-2 text-right">Orders received</th><th className="px-3 py-2 text-right">of which Walmart</th><th className="px-3 py-2 text-right">Revenue shipped</th></tr></thead>
+            <tbody>{ordersVsRev.map((r: any) => <tr key={r.key} className="border-t border-[#F0F2F1]"><td className="px-3 py-2 font-medium">{r.label} {r.year}</td><td className="px-3 py-2 text-right tabular-nums font-semibold">{usd(r.orders)}</td><td className="px-3 py-2 text-right tabular-nums">{usd(r.walmart)}</td><td className="px-3 py-2 text-right tabular-nums">{r.revenue == null ? 'Month in progress' : usd(r.revenue)}</td></tr>)}</tbody>
+            <tfoot><tr className="border-t border-[#E3E8E5] font-semibold"><td className="px-3 py-2">Total</td><td className="px-3 py-2 text-right tabular-nums">{usd(ordersVsRev.reduce((s: number, r: any) => s + r.orders, 0))}</td><td className="px-3 py-2 text-right tabular-nums">{usd(ordersVsRev.reduce((s: number, r: any) => s + r.walmart, 0))}</td><td className="px-3 py-2 text-right tabular-nums">{usd(ordersVsRev.reduce((s: number, r: any) => s + (r.revenue || 0), 0))}</td></tr></tfoot>
+          </table></div>
         </div>
       )}
 
