@@ -27,7 +27,9 @@ export async function erpHighlights() {
   const yStart = `${Y}-01-01`, lyStart = `${Y - 1}-01-01`
   const lyToday = iso(new Date(Date.UTC(Y - 1, today.getUTCMonth(), today.getUTCDate())))
 
-  const since30 = new Date(today.getTime() - 30 * 86400000).toISOString()
+  // Leads counted from the start of last month, so the tile matches the monthly report it sits under.
+  const leadsFrom = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - 1, 1))
+  const since30 = leadsFrom.toISOString()
   const [{ data: ship }, { data: wmpo }, { data: orders }, { data: custs }, { count: served }, { count: active }, { count: leads30 }] = await Promise.all([
     db().from('daily_ship_report').select('ship_date,amazon,shopify,faire,chewy,b2b').gte('ship_date', yStart).limit(2000),
     db().from('wm_po_history').select('po_number,order_date,ship_date,units_shipped').gte('order_date', yStart).limit(5000),
@@ -102,7 +104,7 @@ export async function erpHighlights() {
   if (newYtd > 0 && newYtd >= newPrev) items.push({ key: 'new', value: String(newYtd), label: `New customers in ${Y}`, sub: newPrev > 0 && newYtd > newPrev ? `Up from ${newPrev} at this point last year` : undefined })
   if (wmUnits > 0) items.push({ key: 'walmart', value: wmUnits.toLocaleString('en-US'), label: `Walmart units shipped in ${Y}`, sub: `${wm.length} purchase orders` })
   if (backlog > 25000) items.push({ key: 'backlog', value: usdM(backlog), label: 'Open orders in production or awaiting shipment', sub: `${open.length} orders from ${openCustomers} customers${wmOpen > 25000 ? `, incl. ${usdM(wmOpen)} Walmart` : ''}` })
-  if ((leads30 || 0) >= 10) items.push({ key: 'leads', value: (leads30 as number).toLocaleString('en-US'), label: 'New sales leads in the last 30 days', sub: 'Distributors, private label and website inquiries' })
+  if ((leads30 || 0) >= 10) items.push({ key: 'leads', value: (leads30 as number).toLocaleString('en-US'), label: `New sales leads since ${MON[leadsFrom.getUTCMonth()]} ${leadsFrom.getUTCDate()}`, sub: 'Distributors, private label and website inquiries' })
 
   return {
     as_of: iso(today), year: Y, items, product_lines, channels, orders_monthly,
