@@ -204,6 +204,13 @@ export default function ProductionBoard({ boardKey }: { boardKey: string }) {
     if (error) { setFlash('⚠ ' + error.message); return false }
     setFlash(ok(data)); reload(); return true
   }
+  const removeProduct = (wo: string, sku: string, made: number) => {
+    const msg = made > 0
+      ? `Remove ${sku} from this work order? ${fmtN(made)} already logged against it stays in the production log; only the target is removed.`
+      : `Remove ${sku} from this work order?`
+    if (!window.confirm(msg)) return
+    run(() => sb.rpc('pb_wo_set_target', { p_wo: wo, p_sku: sku, p_qty: 0 }) as any, () => `✓ ${sku} removed from the work order.`)
+  }
   const setTarget = (wo: string, sku: string, qty: number) => run(() => sb.rpc('pb_wo_set_target', { p_wo: wo, p_sku: sku, p_qty: qty }) as any, () => `✓ Target for ${sku} set to ${fmtN(qty)} ${u(uomOf(sku))}.`)
   const delWo = (wo: WO) => { if (!window.confirm(`Delete work order ${wo.wo_code}? Nothing has been logged on it. Its POs go back to "no work order".`)) return; run(() => sb.rpc('pb_wo_delete', { p_wo: wo.id }) as any, () => `🗑 ${wo.wo_code} deleted.`) }
   async function loadPrint(wo: WO): Promise<PbPrint | null> {
@@ -334,7 +341,7 @@ export default function ProductionBoard({ boardKey }: { boardKey: string }) {
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {canEdit && !done && pos.length > 0 && <button onClick={() => setNewWo({ addTo: wo.id })} className="h-9 px-3 rounded-lg border border-[#E4E6EE] text-xs font-semibold text-gray-600">+ Add PO</button>}
-                  {canEdit && !done && <button onClick={() => setEditTargets(editTargets === wo.id ? null : wo.id)} className="h-9 px-3 rounded-lg border border-[#E4E6EE] text-xs font-semibold text-gray-600">{editTargets === wo.id ? 'Done editing' : '✎ Targets'}</button>}
+                  {canEdit && !done && <button onClick={() => setEditTargets(editTargets === wo.id ? null : wo.id)} className="h-9 px-3 rounded-lg border border-[#E4E6EE] text-xs font-semibold text-gray-600">{editTargets === wo.id ? 'Done editing' : '✎ Products'}</button>}
                   {!isBags && <button onClick={() => setDigital(wo.id)} className="h-9 px-3 rounded-lg border border-[#E4E6EE] text-xs font-semibold text-gray-600" data-ro-ok>📋 Open</button>}
                   <button onClick={() => setDetails({ id: wo.id, code: wo.wo_code })} className="h-9 px-3 rounded-lg border border-[#E4E6EE] text-xs font-semibold text-gray-600" data-ro-ok>✎ Details</button>
                   <button onClick={() => printWo(wo)} disabled={busy} className="h-9 px-3 rounded-lg border border-[#E4E6EE] text-xs font-semibold text-gray-600" data-ro-ok>🖨 Work order</button>
@@ -348,7 +355,7 @@ export default function ProductionBoard({ boardKey }: { boardKey: string }) {
               {isBags && rows.length > 0 && <BagStepStrip wo={wo} rows={bagRows(wo)} accent={ACCENT} canEdit={canEdit} busy={busy} onOpen={() => setDigital(wo.id)}
                 onLog={st => setLogStage({ woId: wo.id, stage: st })}
                 onMove={st => run(() => sb.rpc('pb_wo_set_stage', { p_wo: wo.id, p_stage: st }) as any, () => `✓ ${wo.wo_code} moved to ${st === 'packing' ? 'Packing' : st[0].toUpperCase() + st.slice(1)}.`)} />}
-              {rows.length === 0 && <p className="text-sm text-gray-400">No targets{canEdit && !done ? ' — click ✎ Targets to add.' : '.'}</p>}
+              {rows.length === 0 && <p className="text-sm text-gray-400">No targets{canEdit && !done ? ' — click ✎ Products to add.' : '.'}</p>}
               <div className="space-y-2">
                 {rows.map(r => {
                   const pct = num(r.target_qty) ? Math.min(100, (num(r.made_qty) / num(r.target_qty)) * 100) : 100
@@ -358,7 +365,8 @@ export default function ProductionBoard({ boardKey }: { boardKey: string }) {
                       <div className="w-40 sm:w-56 min-w-0"><p className="font-mono text-[12px] font-semibold text-[#1A1D2E] truncate">{r.sku}</p><p className="text-[10px] text-gray-400 truncate">{r.product_name}</p></div>
                       <div className="flex-1 h-2.5 bg-[#F0F2F6] rounded-full overflow-hidden"><div className="h-full rounded-full" style={{ width: pct + '%', background: num(r.made_qty) >= num(r.target_qty) && num(r.target_qty) > 0 ? '#00c875' : ACCENT }} /></div>
                       {editTargets === wo.id
-                        ? <input type="number" min={0} defaultValue={+num(r.target_qty).toFixed(3)} onBlur={e => { const v = Number(e.target.value); if (Math.abs(v - num(r.target_qty)) > 1e-6) setTarget(wo.id, r.sku, v) }} className="w-24 h-8 border border-[#E4E6EE] rounded px-2 text-sm text-right" />
+                        ? <><input type="number" min={0} defaultValue={+num(r.target_qty).toFixed(3)} onBlur={e => { const v = Number(e.target.value); if (Math.abs(v - num(r.target_qty)) > 1e-6) setTarget(wo.id, r.sku, v) }} className="w-24 h-8 border border-[#E4E6EE] rounded px-2 text-sm text-right" />
+                          <button onClick={() => removeProduct(wo.id, r.sku, num(r.made_qty))} title="Remove this product from the work order" className="shrink-0 h-8 px-2 rounded-lg border border-red-200 text-red-600 text-xs font-bold hover:bg-red-50">✕ Remove</button></>
                         : <p className="w-44 text-right text-sm"><b>{fmtN(r.made_qty)}</b><span className="text-gray-400"> / {fmtN(r.target_qty)} {u(r.uom)}</span>{cs ? <span className="block text-[10px] text-gray-400">{cs} to make</span> : null}</p>}
                     </div>)
                 })}
@@ -682,7 +690,7 @@ function NewWoModal({ sb, cfg, orders, wos, start, addTo, prog, onClose, onDone 
       setBusy(false)
       if (error) { setErr(error.message); return }
       await connectNew(newId as string)
-      onDone('✓ Stock build work order created — add the items and quantities to make (✎ Targets).', newId as string); return
+      onDone('✓ Stock build work order created — add the items and quantities to make (✎ Products).', newId as string); return
     }
     if (!primary) { setErr('Pick the PO for this work order.'); return }
     setBusy(true)
@@ -703,7 +711,7 @@ function NewWoModal({ sb, cfg, orders, wos, start, addTo, prog, onClose, onDone 
         {!addWo && <div className="flex gap-1 bg-[#F2F4F8] rounded-lg p-1">
           {([['po', 'For a PO'], ['stock', 'Stock build (no PO)']] as const).map(([k, l]) => <button key={k} onClick={() => setMode(k)} className={`flex-1 h-9 rounded-md text-sm font-semibold ${mode === k ? 'bg-white shadow-sm text-[#1A1D2E]' : 'text-gray-500'}`}>{l}</button>)}
         </div>}
-        {!addWo && mode === 'stock' && <p className="text-sm text-gray-600">Creates an empty work order for building stock. Add the items and how many to make with <b>✎ Targets</b>, then print the work order and labels.</p>}
+        {!addWo && mode === 'stock' && <p className="text-sm text-gray-600">Creates an empty work order for building stock. Add the items and how many to make with <b>✎ Products</b>, then print the work order and labels.</p>}
         {!addWo && mode === 'po' && <div>
           <label className="text-xs text-gray-500">PO</label>
           <select value={primary} onChange={e => { setPrimary(e.target.value); setExtra(new Set()) }} className={inp}>
