@@ -137,11 +137,17 @@ async function customerItems(customerId: string): Promise<any[]> {
   const qids = ((qs || []) as any[]).map(q => q.id)
   if (qids.length) {
     const qdate: Record<string, string> = {}; ((qs || []) as any[]).forEach(q => { qdate[q.id] = q.quote_date || q.created_at })
-    const { data: ql } = await admin.from('quotation_lines').select('quotation_id, sku, description, product_name, unit_of_measure, unit_price, product_id').in('quotation_id', qids)
+    const { data: ql } = await admin.from('quotation_lines').select('quotation_id, sku, description, product_name, unit_of_measure, unit_price, line_total, quantity, product_id').in('quotation_id', qids)
     for (const l of (ql || []) as any[]) {
       const key = (l.sku || l.description || l.product_name || '').trim().toUpperCase()
       if (!key || items[key]) continue
-      items[key] = { key, sku: l.sku, description: l.description || l.product_name, unit: l.unit_of_measure, last_price: l.unit_price != null ? Number(l.unit_price) : null, product_id: l.product_id, last_qty: 0, last_ordered: '', quoted_on: qdate[l.quotation_id] || '', times: 0, source: 'quote' }
+      // Some quotes price per piece (e.g. per bag) while the quantity is in cases. The line total is
+      // always right, so the price per ordered unit is line_total / quantity when they disagree.
+      const unitPrice = l.unit_price != null ? Number(l.unit_price) : null
+      const qty = num(l.quantity), lt = Number(l.line_total)
+      let price = unitPrice
+      if (qty > 0 && lt > 0 && (unitPrice == null || Math.abs(unitPrice * qty - lt) > 0.01)) price = Math.round((lt / qty) * 10000) / 10000
+      items[key] = { key, sku: l.sku, description: l.description || l.product_name, unit: l.unit_of_measure, last_price: price, product_id: l.product_id, last_qty: 0, last_ordered: '', quoted_on: qdate[l.quotation_id] || '', times: 0, source: 'quote' }
     }
   }
   const pids = Object.values(items).map((i: any) => i.product_id).filter(Boolean)
