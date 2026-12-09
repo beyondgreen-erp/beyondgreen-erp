@@ -2,6 +2,7 @@
 import { jsPDF } from 'jspdf'
 import '@/lib/pdfSafeText'   // strips invisible pasted characters from every PDF
 import JsBarcode from 'jsbarcode'
+import { normalizeUom } from '@/lib/uom'
 
 export interface LabelOrder { poNumber: string; shipToName: string; shipToAddress: string; shipFromLines?: string[] }
 export interface CaseLabel {
@@ -14,6 +15,24 @@ export interface PalletLabel { palletNumber: number; totalPallets: number; sscc?
 // A parcel box label: one physical box (may hold several SKUs — a mixed box).
 export interface BoxLabelLine { sku: string; description?: string; units: number; upcGtin?: string | null; gtinImageDataUrl?: string | null }
 export interface BoxLabel { boxNumber: number; totalBoxes: number; dims?: string; weightLb?: number; lines: BoxLabelLine[] }
+
+// What one physical case holds, for the "N <unit> per Case" line on case labels.
+// A line sold in CASE counts cases, so "1 per case" is meaningless; print what is packed
+// inside instead (the line's UOM factor, else the product's packs_per_case / case_qty),
+// in the product's stocking unit (e.g. 12 Packs per Case).
+const UNIT_WORDS: Record<string, string> = { PKS: 'Packs', PCS: 'Pieces', EA: 'Units', ROLLS: 'Rolls', SRPS: 'SRPs', BAGS: 'Bags', SET: 'Sets', BUNDLE: 'Bundles', LBS: 'lb', KG: 'kg' }
+export const unitWord = (u: string | null | undefined) => { const n = normalizeUom(u) || ''; return UNIT_WORDS[n] || (n && n !== 'CASE' && n !== 'PALLET' ? n : 'Units') }
+export interface CaseContentProduct { unit_of_measure?: string | null; packs_per_case?: number | null; case_qty?: number | null }
+/** per = base units per ONE line-UOM unit that sits in a case; word = unit name to print. */
+export function caseContent(lineUom: string | null | undefined, uomFactor: number | null | undefined, product?: CaseContentProduct | null): { per: number; word: string; caseLine: boolean } {
+  const u = normalizeUom(lineUom)
+  if (u === 'CASE') {
+    const inner = (Number(uomFactor) > 1 ? Number(uomFactor) : 0) || Number(product?.packs_per_case) || Number(product?.case_qty) || 1
+    const base = normalizeUom(product?.unit_of_measure)
+    return { per: inner, word: unitWord(base && base !== 'CASE' ? base : (Number(product?.packs_per_case) ? 'PKS' : 'EA')), caseLine: true }
+  }
+  return { per: 1, word: unitWord(u || product?.unit_of_measure), caseLine: false }
+}
 
 const SHIP_FROM = ['BEYONDGREEN BIOTECH, INC.', '1202 E. WAKEHAM AVE.,', 'SANTA ANA, CA 92705']
 const digitsOnly = (s: string) => (s || '').replace(/[^0-9]/g, '')
