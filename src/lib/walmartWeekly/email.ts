@@ -108,7 +108,15 @@ export function buildEmailHtml(R: Results, S: Settings, I: WeeklyInputs): string
   B.push(table(['All 7 items', 'Units'], [[`Opening position, after WK ${wkn(R.position.priorOrderWeek)} POs`, n(R.position.openingTotal)], [`Add: production ${md(R.prodWindow.from)} to ${md(R.prodWindow.to)}`, n(R.position.productionTotal)], [`Less: ${pwl} POs${multi ? '' : ` (placed ${md(R.orderDate)})`}`, `(${n(R.position.shippingTotal)})`], [`Position after ${pwl} POs ship`, n(R.position.closingTotal)]], undefined, true))
   const neg = R.requirement.filter(r => r.position < 0)
   const ws = R.reqTotals.weeksSupply, wsp = R.reqTotals.weeksSupplySp
-  B.push(p(`At the current ${S.stores.base} stores the three-week requirement is ${n(R.reqTotals.req3)} units, so the position is ${ws === null ? '' : ws.toFixed(1)} weeks of supply. Against the supply plan, which averages ${n(R.reqTotals.spAvg)} units a week over the next ${nwk} order weeks, the position is ${wsp === null ? '' : wsp.toFixed(1)} weeks.${neg.length ? ` ${neg.map(r => `${SKU_NAME[r.sku]} ${paren(r.position)}`).join(' and ')} ${neg.length === 1 ? 'is' : 'are'} negative on paper while production catches up ahead of the pickups.` : ''}${comp.length ? ` ${comp.map(c => `${SKU_NAME[c.sku]} is at ${n(c.position)}`).join(' and ')} going into the store increase.` : ''}`))
+  if (R.position.closingTotal < 0) {
+    // Orders on the books exceed stock plus production: say so plainly, in weeks of production, not weeks of supply.
+    const wkProd = R.prodWeeks.filter(w => w.days >= 5).slice(-2)
+    const rate = wkProd.length ? Math.round(wkProd.reduce((a, w) => a + w.units, 0) / wkProd.length) : 0
+    const wksToBuild = rate > 0 ? (-R.position.closingTotal / rate).toFixed(1) : null
+    B.push(p(`The ${pwl} POs exceed the opening position plus production by ${n(-R.position.closingTotal)} units, so the position is negative on paper until those POs are built${wksToBuild ? `: about ${wksToBuild} weeks of production at the recent rate of ${n(rate)} units a week` : ''}. By item, ${neg.map(r => `${SKU_NAME[r.sku]} ${paren(r.position)}`).join(', ')}. The three-week requirement at the current ${S.stores.base} stores is ${n(R.reqTotals.req3)} units, and the supply plan averages ${n(R.reqTotals.spAvg)} units a week over the next ${nwk} order weeks.`))
+  } else {
+    B.push(p(`At the current ${S.stores.base} stores the three-week requirement is ${n(R.reqTotals.req3)} units, so the position is ${ws === null ? '' : ws.toFixed(1)} weeks of supply. Against the supply plan, which averages ${n(R.reqTotals.spAvg)} units a week over the next ${nwk} order weeks, the position is ${wsp === null ? '' : wsp.toFixed(1)} weeks.${neg.length ? ` ${neg.map(r => `${SKU_NAME[r.sku]} ${paren(r.position)}`).join(' and ')} ${neg.length === 1 ? 'is' : 'are'} negative on paper while production catches up ahead of the pickups.` : ''}${comp.length ? ` ${comp.map(c => `${SKU_NAME[c.sku]} is at ${n(c.position)}`).join(' and ')} going into the store increase.` : ''}`))
+  }
   B.push(img('c3'))
 
   // ---- forecast ----
