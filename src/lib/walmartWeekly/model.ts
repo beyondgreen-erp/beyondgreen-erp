@@ -24,12 +24,14 @@ export function compute(m: ModelInput): Results {
   const orderDate = lastThursday(reportDate)
   const orderWeek = fiscalWeek(orderDate).abs
   const fy = cur.fy
+  // POs placed on or before the report date count, including manual POs placed after the Thursday order (e.g. a Tuesday manual order).
+  const inScope = (p: PoRow) => p.orderDate <= reportDate
   const ytdStart = wk1Start(fy)
 
   // ---- weekly orders (fiscal YTD) ----
   const weekMap = new Map<number, WeekRow>()
   for (const p of pos) {
-    if (p.orderDate < ytdStart || p.wkOrdered > orderWeek) continue
+    if (p.orderDate < ytdStart || !inScope(p)) continue
     const w = weekMap.get(p.wkOrdered) || { wk: p.wkOrdered, orderDate: p.orderDate, pos: 0, units: 0, shipped: 0, sku: zeroBySku(), reset: false, status: '' }
     w.orderDate = w.orderDate < p.orderDate ? w.orderDate : p.orderDate
     w.pos++; w.units += p.units; w.shipped += p.unitsShipped
@@ -38,13 +40,13 @@ export function compute(m: ModelInput): Results {
   }
   const weeks = Array.from(weekMap.values()).sort((a, b) => a.wk - b.wk)
   for (const w of weeks) { w.reset = w.pos >= 40; w.status = w.shipped === w.units ? 'Shipped in full' : 'Shipping' }
-  const ytdPos = pos.filter(p => p.orderDate >= ytdStart && p.wkOrdered <= orderWeek)
+  const ytdPos = pos.filter(p => p.orderDate >= ytdStart && inScope(p))
   let fullWeeks = 0
   for (const w of weeks) { if (w.shipped === w.units && w.units > 0) fullWeeks++; else break }
   const ytd = { ordered: sum(ytdPos.map(p => p.units)), shipped: sum(ytdPos.map(p => p.unitsShipped)), posShipped: ytdPos.filter(p => p.shipped).length, posOpen: ytdPos.filter(p => !p.shipped).length, fullWeeks }
 
   // ---- loads shipping now: all unshipped POs from the current order week and earlier ----
-  const open = pos.filter(p => !p.shipped && p.wkOrdered <= orderWeek)
+  const open = pos.filter(p => !p.shipped && inScope(p))
   const loadMap = new Map<string, Results['loads'][number]>()
   for (const p of open.sort((a, b) => (a.pickupDate || '9').localeCompare(b.pickupDate || '9') || a.po.localeCompare(b.po))) {
     const key = p.load || `Not assigned|${p.wkOrdered}`
@@ -61,7 +63,7 @@ export function compute(m: ModelInput): Results {
 
   // ---- pickup pushbacks: comments on POs from the last 4 order weeks ----
   const pbMap = new Map<number, Results['pushbacks'][number]>()
-  for (const p of pos.filter(p => p.wkOrdered >= orderWeek - 3 && p.wkOrdered <= orderWeek && p.comment)) {
+  for (const p of pos.filter(p => p.wkOrdered >= orderWeek - 3 && inScope(p) && p.comment)) {
     const g = pbMap.get(p.wkOrdered) || { wk: p.wkOrdered, orderDate: p.orderDate, pos: 0, units: 0, what: '', picked: '', mabd: '', late: false }
     g.pos++; g.units += p.units
     const what = (p.comment || '').replace(/\s*;\s*/g, '; ')
@@ -104,8 +106,9 @@ export function compute(m: ModelInput): Results {
   const opening: BySku = { ...zeroBySku(), ...(I.openingPosition || m.prior?.results?.position?.closing || {}) }
   // Shipping deducts every order week since the prior report (a report can cover several weeks).
   const priorOrderWeek = priorOW
-  const shipWeeks = Array.from(new Set(pos.filter(p => p.wkOrdered > priorOrderWeek && p.wkOrdered <= orderWeek).map(p => p.wkOrdered))).sort((a, b) => a - b)
-  const shipping = zeroBySku(); for (const p of pos) if (p.wkOrdered > priorOrderWeek && p.wkOrdered <= orderWeek) for (const k of SKUS) shipping[k] += p.srp[k] * 6
+  const inWin = (p: PoRow) => (I.priorReportDate ? p.orderDate > I.priorReportDate : p.wkOrdered > priorOrderWeek) && inScope(p)
+  const shipWeeks = Array.from(new Set(pos.filter(inWin).map(p => p.wkOrdered))).sort((a, b) => a - b)
+  const shipping = zeroBySku(); for (const p of pos) if (inWin(p)) for (const k of SKUS) shipping[k] += p.srp[k] * 6
   const closing = zeroBySku(); for (const k of SKUS) closing[k] = opening[k] + prodWin[k] - shipping[k]
   const position = { opening, production: prodWin, shipping, closing, openingTotal: sumBy(opening), productionTotal: sumBy(prodWin), shippingTotal: sumBy(shipping), closingTotal: sumBy(closing), weeks: shipWeeks.length ? shipWeeks : [orderWeek], priorOrderWeek }
 
@@ -177,6 +180,6 @@ export function compute(m: ModelInput): Results {
   return {
     reportDate, wmWeek: cur.wk, weekSpan: weekSpan(reportDate), orderWeek, orderDate,
     weeks, ytd, loads, pushbacks, thisOrder, prodDays, prodWeeks, prodWindow, position, requirement, reqTotals, forecast, packaging,
-    pos: pos.filter(p => p.wkOrdered >= orderWeek - 4 && p.wkOrdered <= orderWeek),
+    pos: pos.filter(p => p.wkOrdered >= orderWeek - 4 && inScope(p)),
   }
 }

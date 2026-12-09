@@ -53,11 +53,11 @@ export function chartWeeklyOrders(R: Results): Buffer {
     const x = f.L + slot * (i + 0.5) - bw / 2
     const sh = w.shipped, op = w.units - sh
     f.ctx.fillStyle = G; f.ctx.fillRect(x, y(sh), bw, f.B - y(sh))
-    if (op > 0) { f.ctx.fillStyle = w.wk === R.orderWeek ? YEL : ORANGE; f.ctx.fillRect(x, y(sh + op), bw, y(sh) - y(sh + op)) }
+    if (op > 0) { f.ctx.fillStyle = w.wk >= R.orderWeek ? YEL : ORANGE; f.ctx.fillRect(x, y(sh + op), bw, y(sh) - y(sh + op)) }
     valueLabel(f, x + bw / 2, y(w.units) - 6, fmt(w.units))
     xLabel(f, x + bw / 2, [`WK ${w.wk > 52 ? w.wk - 52 : w.wk}`, md(w.orderDate)])
   })
-  legend(f, [{ color: G, label: 'Shipped' }, { color: ORANGE, label: 'Earlier weeks: pickups still open' }, { color: YEL, label: `WK ${R.orderWeek > 52 ? R.orderWeek - 52 : R.orderWeek}: this week's order, shipping now` }])
+  legend(f, [{ color: G, label: 'Shipped' }, { color: ORANGE, label: 'Earlier weeks: pickups still open' }, { color: YEL, label: `WK ${R.orderWeek > 52 ? R.orderWeek - 52 : R.orderWeek}${R.weeks.some(w => w.wk > R.orderWeek) ? ' and later' : ''}: this week's orders, shipping now` }])
   return canvas.toBuffer('image/png')
 }
 
