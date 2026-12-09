@@ -63,7 +63,7 @@ export function compute(m: ModelInput): Results {
 
   // ---- pickup pushbacks: comments on POs from the last 4 order weeks ----
   const pbMap = new Map<number, Results['pushbacks'][number]>()
-  for (const p of pos.filter(p => p.wkOrdered >= orderWeek - 3 && inScope(p) && p.comment)) {
+  for (const p of pos.filter(p => p.wkOrdered >= orderWeek - 3 && inScope(p) && p.comment && !/^manual po$/i.test(p.comment.trim()))) {
     const g = pbMap.get(p.wkOrdered) || { wk: p.wkOrdered, orderDate: p.orderDate, pos: 0, units: 0, what: '', picked: '', mabd: '', late: false }
     g.pos++; g.units += p.units
     const what = (p.comment || '').replace(/\s*;\s*/g, '; ')
