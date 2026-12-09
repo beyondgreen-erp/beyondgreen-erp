@@ -3,7 +3,7 @@ import { useEffect, useState, useCallback, useRef, useMemo } from 'react'
 import { createSupabaseBrowserClient } from '@/lib/supabase'
 import Comments from '@/components/Comments'
 import { statusColor } from '@/lib/statusColors'
-import { buildCaseLabels, buildBoxLabels, buildPalletLabels, missingUpcSkus, loadBarcodePng, type CaseLabel, type PalletLabel, type BoxLabel } from '@/lib/shipping/labels'
+import { buildCaseLabels, buildBoxLabels, buildPalletLabels, missingUpcSkus, loadBarcodePng, caseContent, type CaseLabel, type PalletLabel, type BoxLabel } from '@/lib/shipping/labels'
 import { generatePickTickets, type PickTicketPallet } from '@/lib/labelGenerator'
 import { buildBOL, buildMasterBOL, buildPackingList, loadImageDataUrl, type BolLine, type BolData, type PackListCase, type PackListBox } from '@/lib/shipping/bol'
 import { normalizeUom } from '@/lib/uom'
@@ -53,6 +53,8 @@ interface PlanRow {
   sku: string; description: string; units: number; unitsPerCase: number; cases: number
   caseWeightLb: number; gramsPerUnit: number; upc: string | null; customerPart: string | null
   gtinImageUrl: string | null; uom: string; packaging: string; done: number
+  // What a case label prints as its contents: base units per line-UOM unit + the unit word.
+  labelPer?: number; labelWord?: string
   productId: string | null
   // The SKU as Inventory spells it (may differ from the order line's SKU by case/punctuation).
   // GTIN writes go back under this spelling so they land on the real product.
@@ -422,7 +424,7 @@ export default function ShippingQueuePage() {
     const pids = [...new Set(ls.map((l: any) => l.product_id).filter(Boolean))]
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const prodMap: Record<string, any> = {}
-    const PROD_COLS = 'id, sku, case_qty, weight_per_unit_grams, upc_gtin, gtin_image_url, customer_part_number, product_name, unit_of_measure'
+    const PROD_COLS = 'id, sku, case_qty, packs_per_case, weight_per_unit_grams, upc_gtin, gtin_image_url, customer_part_number, product_name, unit_of_measure'
     if (pids.length) {
       const { data: prods } = await sb.from('products').select(PROD_COLS).in('id', pids)
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -471,6 +473,7 @@ export default function ShippingQueuePage() {
         upc: prod?.upc_gtin || null, customerPart: prod?.customer_part_number || null, gtinImageUrl: prod?.gtin_image_url || null,
         uom: normalizeUom(l.unit_of_measure) || normalizeUom(prod?.unit_of_measure) || 'Case', packaging: l.packaging || '', done,
         productId: prod?.id || l.product_id || null,   // resolved product wins: the line's id can be stale
+        ...(() => { const cc = caseContent(l.unit_of_measure || prod?.unit_of_measure, l.uom_factor, prod); return { labelPer: cc.per, labelWord: cc.word } })(),
         productSku: prod?.sku || null,
         lineId: l.id || null, unitPrice: Number(l.unit_price) || 0,
         shippedUnits: shipped, boxes,
@@ -1109,7 +1112,7 @@ if (pe) alert('Returned on the order, but stock was not posted: ' + pe.message)
     for (const r of plan) { const orderCases = orderCasesFor(r); for (let n = 1; n <= orderCases; n++) { cases.push({
       sku: r.sku, description: r.description, upcGtin: r.upc,
       gtinImageDataUrl: r.gtinImageUrl ? map[r.gtinImageUrl] || null : null,
-      customerPartNumber: r.customerPart, vendorPartNumber: r.sku, caseNumber: n, totalCases: orderCases, unitsInCase: (customSplit(r) ? r.boxes[n - 1]?.units : undefined) ?? r.unitsPerCase,
+      customerPartNumber: r.customerPart, vendorPartNumber: r.sku, caseNumber: n, totalCases: orderCases, unitsInCase: (((customSplit(r) ? r.boxes[n - 1]?.units : undefined) ?? r.unitsPerCase) || 1) * (r.labelPer || 1), unitLabel: r.labelWord,
     }) } }
     const miss = missingUpcSkus(cases)
     if (miss.length) { setMissing(miss); setBusy(''); return }
