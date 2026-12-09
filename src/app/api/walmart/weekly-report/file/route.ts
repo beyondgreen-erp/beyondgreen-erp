@@ -38,6 +38,6 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ links: (signed || []).map(s => ({ path: s.path, url: s.signedUrl })) })
     }
     const { charts } = await loadAssets(a.admin, r)
-    return new NextResponse(inlineHtml(r.html || '', charts), { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Content-Disposition': `attachment; filename="${base}.html"` } })
+    return new NextResponse(inlineHtml(r.html || '', charts), { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Content-Disposition': `${req.nextUrl.searchParams.get('view') === '1' ? 'inline' : 'attachment'}; filename="${base}.html"` } })
   } catch (e) { return NextResponse.json({ error: (e as Error).message }, { status: 500 }) }
 }
