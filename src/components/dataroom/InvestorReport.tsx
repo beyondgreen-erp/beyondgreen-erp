@@ -166,7 +166,7 @@ function Report({ d, onPick }: { d: any; onPick: (id: string) => void }) {
         <div className="mt-6">
           <p className="text-[11px] font-bold tracking-[0.15em] text-[#2ABF06]">LIVE FROM OUR OPERATIONS</p>
           <h3 className="text-[18px] font-bold mb-3">Business highlights</h3>
-          {erp.items.length > 0 && <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">{erp.items.map((t: any) => <Tile key={t.key} value={t.value} label={t.label} sub={t.sub} />)}</div>}
+          {erp.items.length > 0 && <div className={`grid grid-cols-2 gap-3 ${erp.items.length === 6 ? 'lg:grid-cols-3' : 'lg:grid-cols-5'}`}>{erp.items.map((t: any) => <Tile key={t.key} value={t.value} label={t.label} sub={t.sub} />)}</div>}
           <div className="grid lg:grid-cols-3 gap-4 mt-3">
             {erp.product_lines.length > 0 && (
               <div className={`${card} p-4 sm:p-5`}>
