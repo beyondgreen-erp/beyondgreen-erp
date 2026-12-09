@@ -81,8 +81,9 @@ export async function erpHighlights() {
   const wmOpen = open.filter(o => /walmart/i.test(String(o.customers?.company_name || ''))).reduce((s, o) => s + val(o), 0)
   const openCustomers = new Set(open.map(o => o.customer_id).filter(Boolean)).size
 
-  // Purchase orders received by month (ERP order book is complete from July 2026), by order date, all customers.
-  const ORDERS_FROM = '2026-07-01'
+  // Purchase orders received by month, by order date, all customers. Starts Oct 2026, the first month every
+  // channel (Walmart, Chewy, B2B) was booked in the ERP; earlier months are incomplete there.
+  const ORDERS_FROM = '2026-10-01'
   const om: Record<string, { value: number; walmart: number; count: number }> = {}
   for (const o of live) {
     const d = String(o.order_date)
