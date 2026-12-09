@@ -84,24 +84,34 @@ export async function buildEml(sb: SupabaseClient, row: ReportRow, settings: Set
 }
 
 // Microsoft Graph sendMail payload from the signed-in user's mailbox, workbook attached, charts inline.
-export async function sendViaGraphWithAttachments(accessToken: string, row: ReportRow, settings: Settings, assets: { xlsx: Buffer; charts: { id: string; png: Buffer }[]; xlsxName: string }, toOverride?: { to: string[]; cc: string[] }): Promise<void> {
+export function buildGraphMessage(row: ReportRow, settings: Settings, assets: { xlsx: Buffer; charts: { id: string; png: Buffer }[]; xlsxName: string }, toOverride?: { to: string[]; cc: string[] }) {
   const parseAddr = (s: string) => { const m = s.match(/^(.*?)<([^>]+)>\s*$/); return m ? { emailAddress: { name: m[1].trim().replace(/^"|"$/g, ''), address: m[2].trim() } } : { emailAddress: { address: s.trim() } } }
   const rec = toOverride || settings.recipients
-  const payload = {
-    message: {
-      subject: row.subject,
-      body: { contentType: 'HTML', content: row.html },
-      toRecipients: rec.to.filter(Boolean).map(parseAddr),
-      ccRecipients: rec.cc.filter(Boolean).map(parseAddr),
-      attachments: [
-        ...assets.charts.map(c => ({ '@odata.type': '#microsoft.graph.fileAttachment', name: `${c.id}.png`, contentType: 'image/png', contentId: c.id, isInline: true, contentBytes: c.png.toString('base64') })),
-        { '@odata.type': '#microsoft.graph.fileAttachment', name: assets.xlsxName, contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', contentBytes: assets.xlsx.toString('base64') },
-      ],
-    },
-    saveToSentItems: true,
+  return {
+    subject: row.subject,
+    body: { contentType: 'HTML', content: row.html },
+    toRecipients: rec.to.filter(Boolean).map(parseAddr),
+    ccRecipients: rec.cc.filter(Boolean).map(parseAddr),
+    attachments: [
+      ...assets.charts.map(c => ({ '@odata.type': '#microsoft.graph.fileAttachment', name: `${c.id}.png`, contentType: 'image/png', contentId: c.id, isInline: true, contentBytes: c.png.toString('base64') })),
+      { '@odata.type': '#microsoft.graph.fileAttachment', name: assets.xlsxName, contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', contentBytes: assets.xlsx.toString('base64') },
+    ],
   }
+}
+
+// Microsoft Graph sendMail payload from the signed-in user's mailbox, workbook attached, charts inline.
+export async function sendViaGraphWithAttachments(accessToken: string, row: ReportRow, settings: Settings, assets: { xlsx: Buffer; charts: { id: string; png: Buffer }[]; xlsxName: string }, toOverride?: { to: string[]; cc: string[] }): Promise<void> {
+  const payload = { message: buildGraphMessage(row, settings, assets, toOverride), saveToSentItems: true }
   const r = await fetch('https://graph.microsoft.com/v1.0/me/sendMail', { method: 'POST', headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
   if (r.status !== 202 && !r.ok) throw new Error(`Outlook send failed: ${r.status} ${await r.text()}`)
+}
+
+// Saves the email as a draft in the signed-in user's Outlook Drafts folder (needs Mail.ReadWrite). Returns the draft's web link.
+export async function saveDraftViaGraph(accessToken: string, row: ReportRow, settings: Settings, assets: { xlsx: Buffer; charts: { id: string; png: Buffer }[]; xlsxName: string }, toOverride?: { to: string[]; cc: string[] }): Promise<{ id: string; webLink: string | null }> {
+  const r = await fetch('https://graph.microsoft.com/v1.0/me/messages', { method: 'POST', headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' }, body: JSON.stringify(buildGraphMessage(row, settings, assets, toOverride)) })
+  if (!r.ok) throw new Error(`Outlook draft failed: ${r.status} ${await r.text()}`)
+  const j = await r.json()
+  return { id: j.id, webLink: j.webLink || null }
 }
 
 export function defaultReportDate(today = new Date()): string {

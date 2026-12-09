@@ -78,6 +78,17 @@ export default function WalmartWeeklyReport() {
     } catch (e) { setErr((e as Error).message) }
     setBusy('')
   }
+  async function saveDraft() {
+    if (!report) return
+    setBusy('draft'); setErr(''); setMsg('')
+    try {
+      const split = (s: string) => s.split(/[,;]\s*/).map(x => x.trim()).filter(Boolean)
+      const r = await fetch('/api/walmart/weekly-report/draft', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: report.id, to: split(sendTo), cc: split(sendCc) }) })
+      const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Could not save the draft')
+      setMsg(`Saved to your Outlook Drafts (to ${j.to.to.join(', ')}${j.to.cc.length ? `, cc ${j.to.cc.join(', ')}` : ''}), charts and workbook attached. Open Outlook > Drafts to edit and send.`)
+    } catch (e) { setErr((e as Error).message) }
+    setBusy('')
+  }
   async function upload(kind: 'forecast' | 'plan' | 'history') {
     const f = fileRefs[kind].current?.files?.[0]; if (!f) { setErr('Choose a file first.'); return }
     setBusy('upload-' + kind); setErr(''); setMsg('')
@@ -244,6 +255,7 @@ export default function WalmartWeeklyReport() {
             <button onClick={() => dl('xlsx')} className={btn('bg-gray-700')}>Download workbook</button>
             <button onClick={() => dl('eml')} className={btn('bg-gray-700')}>Download .eml (opens in Outlook)</button>
             <button onClick={() => dl('html')} className={btn('bg-gray-500')}>HTML</button>
+            <button disabled={!!busy} onClick={saveDraft} className={btn('bg-[#5b8def]')}>{busy === 'draft' ? 'Saving…' : 'Save to my Outlook drafts'}</button>
             <button disabled={!!busy} onClick={() => setConfirmSend(true)} className={btn('bg-[#0071CE]')}>Send from my Outlook</button>
           </div>
           {res && <div className="grid sm:grid-cols-5 gap-2 text-xs mb-3">

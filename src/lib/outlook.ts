@@ -20,7 +20,7 @@ export const OUTLOOK_SCOPES = 'openid profile offline_access User.Read Mail.Send
 // Scopes requested when a mailbox is (re)connected. Adds calendar access for client-portal call
 // booking. Token refreshes keep using OUTLOOK_SCOPES, so mailboxes connected before this change
 // keep sending mail exactly as before; reconnecting grants the calendar permission.
-export const OUTLOOK_CONNECT_SCOPES = OUTLOOK_SCOPES + ' Calendars.ReadWrite'
+export const OUTLOOK_CONNECT_SCOPES = OUTLOOK_SCOPES + ' Calendars.ReadWrite Mail.ReadWrite'
 
 export function outlookConfigured(): boolean {
   return Boolean(TENANT && CLIENT_ID && CLIENT_SECRET)
@@ -69,13 +69,13 @@ export async function exchangeCodeForTokens(code: string): Promise<any> {
   return r.json()
 }
 
-async function refreshTokens(refresh_token: string): Promise<any> {
+async function refreshTokens(refresh_token: string, scope: string = OUTLOOK_SCOPES): Promise<any> {
   const body = new URLSearchParams({
     client_id: CLIENT_ID,
     client_secret: CLIENT_SECRET,
     refresh_token,
     grant_type: 'refresh_token',
-    scope: OUTLOOK_SCOPES,
+    scope,
   })
   const r = await fetch(tokenEndpoint(), {
     method: 'POST',
@@ -112,6 +112,19 @@ export async function getOutlookAccessToken(userEmail: string): Promise<string |
       token_expires_at: new Date(Date.now() + (t.expires_in || 3600) * 1000).toISOString(),
     })
     .eq('id', conn.id)
+  return t.access_token
+}
+
+// Access token carrying an extra Graph permission (e.g. Mail.ReadWrite to save drafts). Returns null when the
+// mailbox was connected before that permission was added, so the caller can ask the user to reconnect.
+export async function getOutlookAccessTokenWithScope(userEmail: string, extraScope: string): Promise<string | null> {
+  if (!outlookConfigured() || !userEmail) return null
+  const sb = admin()
+  const { data: conn } = await sb.from('user_email_connections').select('*').eq('provider', 'microsoft').ilike('email', userEmail).limit(1).maybeSingle()
+  if (!conn?.refresh_token) return null
+  const t = await refreshTokens(conn.refresh_token, `${OUTLOOK_SCOPES} ${extraScope}`)
+  if (!t.access_token) return null
+  if (t.refresh_token) await sb.from('user_email_connections').update({ refresh_token: t.refresh_token }).eq('id', conn.id)
   return t.access_token
 }
 
