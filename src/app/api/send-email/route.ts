@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { timingSafeEqual } from 'crypto'
 import { createSupabaseServerClient } from '@/lib/supabase'
 import { createSupabaseAdminClient } from '@/lib/supabaseAdmin'
+import { shell } from '@/lib/portalServer'
 
 export const dynamic = 'force-dynamic'
 
@@ -64,7 +65,7 @@ async function authorize(req: NextRequest, recipients: string[]): Promise<{ ok: 
 export async function POST(req: NextRequest) {
   try {
     if (!RESEND_API_KEY) return NextResponse.json({ error: 'Email service not configured' }, { status: 500 })
-    const { to, cc, bcc, subject, html, text, reply_to, attachments } = await req.json()
+    const { to, cc, bcc, subject, html, text, reply_to, attachments, brand, preheader } = await req.json()
     if (!to || !subject || (!html && !text)) return NextResponse.json({ error: 'Missing required fields' }, { status: 400 })
 
     const recipients = [...list(to), ...list(cc), ...list(bcc)]
@@ -72,11 +73,12 @@ export async function POST(req: NextRequest) {
     if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status })
 
     const body: Record<string, unknown> = {
-      from: `${FROM_NAME} <${FROM_EMAIL}>`,
+      // brand: wrap in the same beyondGREEN layout as the client portal emails (logo, green stripe, footer).
+from: `${brand ? 'beyondGREEN' : FROM_NAME} <${FROM_EMAIL}>`,
       to: list(to),
       subject,
     }
-    if (html) body.html = html
+    if (html) body.html = brand ? shell(String(html), { preheader: preheader ? String(preheader) : undefined }) : html
     if (text) body.text = text
     if (cc) body.cc = list(cc)
     if (reply_to) body.reply_to = list(reply_to)

@@ -20,7 +20,7 @@ import CustomerProofPanel from '@/components/CustomerProofPanel'
 import InventoryCheckModal from '@/components/InventoryCheckModal'
 import { statusColor } from '@/lib/statusColors'
 import PortalOrderBanner, { portalAccountsFor } from '@/components/PortalOrderBanner'
-import { generateOrderPDF, generateAcknowledgementPDF, generatePackingSlip, type PDFLine, type PDFOrder, type PDFCustomer } from '@/lib/pdfHelpers'
+import { generateOrderPDF, generatePackingSlip, type PDFLine, type PDFOrder, type PDFCustomer } from '@/lib/pdfHelpers'
 import BomEditor from '@/app/sales/inventory/BomEditor'
 import PoExtractUpload from '@/components/PoExtractUpload'
 import WalmartBoard from '@/components/WalmartBoard'
@@ -2429,20 +2429,44 @@ export default function OrdersPage() {
     if (!to) { alert('Add the customer email on this order before sending.'); return }
     setEmailBusy('ack')
     try {
-      const { pdfOrder, cust } = await buildFormPdfData()
-      const b64 = (await generateAcknowledgementPDF(pdfOrder, cust, { output: 'base64', customerEmail: to })) as string
-      const html = `<div style="font-family:Arial,Helvetica,sans-serif;color:#1A1D2E;font-size:14px;line-height:1.55">`
-        + `<p>Dear Customer,</p>`
-        + `<p>Thank you for your order!</p>`
-        + `<p>This order is under review. We will contact you if there are any questions or issues with your order request.</p>`
-        + (portalAccountsFor(portals, form.customer_id).length && form.client_portal_visible
-          ? `<p>We see that you have access to the beyondGREEN client portal. This order is also posted there, and you can follow the status of each item at <a href="https://portal.byndgrn.com/portal/orders">portal.byndgrn.com</a>.</p>`
-          : '')
-        + `<p>Thank you,<br/>beyondGREEN</p></div>`
+      const { pdfOrder, pdfLines, cust } = await buildFormPdfData()
+      // Customer-facing: confirms only the items, quantities and prices entered on the order.
+      // No internal notes or comments. Sent in the branded beyondGREEN layout.
+      const escH = (v: unknown) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      const money = (n: number) => '$' + (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: Math.abs(Number(n) || 0) < 1 && (Number(n) || 0) !== 0 ? 4 : 2 })
+      const lines = pdfLines.filter(l => (l.quantity || 0) > 0)
+      const total = lines.reduce((t, l) => t + (l.quantity || 0) * (l.unit_price || 0), 0)
+      const th = 'padding:10px 12px;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#5b6b62;text-align:left;white-space:nowrap;border-bottom:2px solid #e3eee7'
+      const td = 'padding:11px 12px;font-size:14px;color:#16231c;border-bottom:1px solid #edf2ef;vertical-align:top'
+      const rows = lines.map(l => `<tr>`
+        + `<td style="${td}"><div style="font-weight:700">${escH(l.description || l.sku || '')}</div>${l.sku ? `<div style="font-size:12px;color:#5b6b62">${escH(l.sku)}</div>` : ''}</td>`
+        + `<td style="${td};text-align:right;white-space:nowrap">${(l.quantity || 0).toLocaleString('en-US')}${l.unit_of_measure ? ' ' + escH(l.unit_of_measure) : ''}</td>`
+        + `<td style="${td};text-align:right;white-space:nowrap">${money(l.unit_price)}</td>`
+        + `<td style="${td};text-align:right;white-space:nowrap;font-weight:700">${money((l.quantity || 0) * (l.unit_price || 0))}</td></tr>`).join('')
+      const name = cust?.contact_name || cust?.company_name || ''
+      const onPortal = portalAccountsFor(portals, form.customer_id).length > 0
+      const portalBtn = (href: string, label: string) => `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:14px 0 4px"><tr><td style="border-radius:999px;background:#0b8a4f"><a href="${href}" style="display:inline-block;padding:12px 26px;color:#ffffff;text-decoration:none;font-size:14px;font-weight:700;border-radius:999px">${label} &rarr;</a></td></tr></table>`
+      const html = `<p style="margin:0 0 14px">${name ? `Hi ${escH(name)},` : 'Hello,'}</p>`
+        + `<p style="margin:0 0 18px">Thank you for your order. We have received it and entered it as shown below.</p>`
+        + `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 18px;background:#f7faf8;border:1px solid #e3eee7;border-radius:12px"><tr>`
+        + `<td style="padding:12px 16px;font-size:13px;color:#5b6b62">Your PO<div style="font-size:16px;font-weight:700;color:#16231c">${escH(pdfOrder.po_number || '-')}</div></td>`
+        + `<td style="padding:12px 16px;font-size:13px;color:#5b6b62">beyondGREEN Order<div style="font-size:16px;font-weight:700;color:#16231c">${escH(pdfOrder.order_number)}</div></td>`
+        + `</tr></table>`
+        + `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:0 0 6px">`
+        + `<tr><th style="${th}">Item</th><th style="${th};text-align:right">Quantity</th><th style="${th};text-align:right">Unit price</th><th style="${th};text-align:right">Amount</th></tr>`
+        + rows
+        + `<tr><td colspan="3" style="padding:12px;font-size:14px;font-weight:700;text-align:right">Order total</td><td style="padding:12px;font-size:15px;font-weight:700;text-align:right;white-space:nowrap">${money(total)}</td></tr>`
+        + `</table>`
+        + `<div style="margin:22px 0 6px;padding:18px 20px;background:#eaf7f0;border-radius:12px">`
+        + (onPortal
+          ? `<div style="font-weight:700;font-size:15px;color:#06512f">Follow this order in your client portal</div><div style="font-size:14px;color:#16231c;margin-top:4px">You can see the status of each item, your documents and past orders any time.</div>${portalBtn('https://portal.byndgrn.com/portal/orders', 'Open my portal')}`
+          : `<div style="font-weight:700;font-size:15px;color:#06512f">Sign up for the beyondGREEN client portal</div><div style="font-size:14px;color:#16231c;margin-top:4px">Get access to your own portal to follow the status of each order, see your documents and reorder in one place.</div>${portalBtn('https://portal.byndgrn.com/portal/signup', 'Sign up for the client portal')}<div style="font-size:12px;color:#5b6b62">Or go to <a href="https://portal.byndgrn.com/portal/signup" style="color:#0b8a4f">portal.byndgrn.com/portal/signup</a></div>`)
+        + `</div>`
+        + `<p style="margin:18px 0 0">Thank you,<br/>beyondGREEN biotech</p>`
       const res = await fetch('/api/send-email', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
         to, bcc: 'Rudy@beyondgreenbiotech.com', reply_to: 'accounting@byndgrn.com',
         subject: `beyondGREEN \u2014 Order Received  |  PO ${pdfOrder.po_number || '\u2014'}  |  Order ${pdfOrder.order_number}`,
-        html, attachments: [{ filename: `beyondGREEN-Order-Acknowledgement-${pdfOrder.order_number}.pdf`, content: b64 }],
+        html, brand: true, preheader: `Order ${pdfOrder.order_number} received, PO ${pdfOrder.po_number || ''}`.trim(),
       }) })
       const j = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(j.error || 'Send failed')
