@@ -298,6 +298,8 @@ export default function MachineStatusPage() {
   const [stopQty, setStopQty] = useState('')
   // Board work orders: the operator reports actual per SKU (or child pieces when a mold is set).
   const [strawStop, setStrawStop] = useState<{ stage: string | null; final: boolean } | null>(null)
+  // Last straw step: operators count finished cases, so Cases is the default; single straws is the option.
+  const [strawUnit, setStrawUnit] = useState<'cases' | 'pcs'>('cases')
   const [stopLines, setStopLines] = useState<{ sku: string; product_name: string | null; uom: string | null; left_units: number }[]>([])
   const [stopLineQty, setStopLineQty] = useState<Record<string, string>>({})
   const [stopNote, setStopNote] = useState('')
@@ -528,7 +530,7 @@ export default function MachineStatusPage() {
   // Stop books the operator's actual number to the work order and to inventory, converted to the finished good unit.
   async function openStop(m: Machine) {
     const next = !stopOpen
-    setStopOpen(next); setStopMsg(null); setStopLineQty({}); setStopQty('')
+    setStopOpen(next); setStopMsg(null); setStopLineQty({}); setStopQty(''); setStrawUnit('cases')
     if (next && m.run_wo_id) {
       setStrawStop(null)
       if (m.equipment_group === 'STRAWS') {
@@ -542,7 +544,7 @@ export default function MachineStatusPage() {
   async function stopRun(m: Machine) {
     const md = molds.find(x => x.machine_id === m.id)
     if (md || stopLines.length) {
-      const lines = md ? [{ sku: md.child_sku, qty: Number(stopQty) }] : stopLines.map(l => ({ sku: l.sku, qty: Number(stopLineQty[l.sku] || 0), ...(strawStop ? { pcs: true } : {}) })).filter(l => l.qty > 0)
+      const lines = md ? [{ sku: md.child_sku, qty: Number(stopQty) }] : stopLines.map(l => ({ sku: l.sku, qty: Number(stopLineQty[l.sku] || 0), ...(strawStop && (!strawStop.final || strawUnit === 'pcs') ? { pcs: true } : {}) })).filter(l => l.qty > 0)
       if (!lines.length || !(lines[0].qty > 0)) { setStopMsg({ ok: false, text: md ? `Enter the actual ${md.child_sku} pieces produced.` : 'Enter the actual quantity for at least one SKU.' }); return }
       setStopBusy(true); setStopMsg(null)
       const { data, error } = await sb.rpc('machine_run_stop_board', { p_machine_id: m.id, p_lines: lines, p_operator: operator.trim() || null, p_note: stopNote.trim() || null })
@@ -917,15 +919,23 @@ export default function MachineStatusPage() {
                                 </label>)
                               if (stopLines.length) return (
                                 <div className="flex flex-col gap-2">
+                                  {strawStop?.final && (
+                                    <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#F2F4F8]">
+                                      <button type="button" onClick={() => setStrawUnit('cases')} className={`h-10 rounded-lg text-sm font-bold ${strawUnit === 'cases' ? 'bg-white shadow text-[#1A1D2E]' : 'text-gray-500'}`}>Cases</button>
+                                      <button type="button" onClick={() => setStrawUnit('pcs')} className={`h-10 rounded-lg text-sm font-bold ${strawUnit === 'pcs' ? 'bg-white shadow text-[#1A1D2E]' : 'text-gray-500'}`}>Single straws</button>
+                                    </div>
+                                  )}
                                   <p className="text-xs text-gray-600">{strawStop
                                     ? (strawStop.final
-                                      ? `Straws made per SKU, in pieces (counted). ${strawStop.stage ? strawStop.stage.charAt(0).toUpperCase() + strawStop.stage.slice(1) + ' is the last step, so' : 'They are'} converted to cases with the Inventory case size and added to inventory.`
+                                      ? (strawUnit === 'cases'
+                                        ? `Full cases packed per SKU (counted). ${strawStop.stage ? strawStop.stage.charAt(0).toUpperCase() + strawStop.stage.slice(1) + ' is the last step, so' : 'They are'} added to inventory as cases.`
+                                        : `Single straws made per SKU (counted). ${strawStop.stage ? strawStop.stage.charAt(0).toUpperCase() + strawStop.stage.slice(1) + ' is the last step, so' : 'They are'} converted to cases with the Inventory case size and added to inventory.`)
                                       : `Straws done at ${strawStop.stage} per SKU, in pieces (counted). Logged on the work order only. Nothing goes into inventory until the last step reports cases.`)
                                     : 'Actual produced per SKU (counted, not the estimate). This is recorded on the production board and added to inventory.'}</p>
                                   {stopLines.map(l => (
                                     <label key={l.sku} className="text-xs text-gray-600 flex items-center gap-2">
                                       <span className="flex-1"><span className="font-mono font-semibold text-[#1A1D2E]">{l.sku}</span><span className="block text-[10px] text-gray-500">{fmtNum(l.left_units)} {(l.uom || '').toLowerCase()} left</span></span>
-                                      <input inputMode="decimal" value={stopLineQty[l.sku] || ''} onChange={e => setStopLineQty(p => ({ ...p, [l.sku]: e.target.value }))} placeholder={strawStop ? 'pcs' : (l.uom || 'qty').toLowerCase()} className="w-28 min-h-[40px] rounded-lg border border-[#E4E6EE] px-2 text-base text-[#1A1D2E]" />
+                                      <input inputMode="decimal" value={stopLineQty[l.sku] || ''} onChange={e => setStopLineQty(p => ({ ...p, [l.sku]: e.target.value }))} placeholder={strawStop ? (strawStop.final && strawUnit === 'cases' ? 'cases' : 'straws') : (l.uom || 'qty').toLowerCase()} className="w-28 min-h-[40px] rounded-lg border border-[#E4E6EE] px-2 text-base text-[#1A1D2E]" />
                                     </label>
                                   ))}
                                 </div>)
