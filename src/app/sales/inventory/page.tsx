@@ -68,6 +68,7 @@ interface Product {
   special_instructions: string | null
   requires_bom: boolean | null
   is_import: boolean | null
+  production_line: string | null
   is_active: boolean
   is_discontinued: boolean | null
   notes: string | null
@@ -167,6 +168,7 @@ const emptyForm = {
   is_active: true,
   is_discontinued: false,
   is_import: false,
+  production_line: '',
 }
 type F = typeof emptyForm
 
@@ -382,6 +384,19 @@ const EditPanel = memo(function EditPanel({
                 <span className="block text-gray-400 mt-0.5">Finished products need a BOM. Check this if it&apos;s imported (bought finished) so it&apos;s exempt from the BOM requirement.</span>
               </span>
             </label>
+          )}
+
+          {FINISHED_CATEGORY_VALUES.includes(form.category) && !form.is_import && (
+            <div>
+              <label className="block text-xs text-gray-400 mb-1.5">Production line <span className="text-blue-400 font-normal">· which production board makes it</span></label>
+              <select value={form.production_line} onChange={e => setForm(p => ({ ...p, production_line: e.target.value }))} className={inp + ' cursor-pointer'}>
+                <option value="">— Set by Tab / Category (Cutlery, Molding, Bags) —</option>
+                <option value="straw">Straw</option>
+              </select>
+              {!form.production_line && !['CUTLERY', 'MOLDING', 'BAGS'].includes(String(form.product_category || '').toUpperCase()) && (
+                <p className="mt-1 text-[11px] text-amber-700">No production board will pick this up. Choose Straw here, or set the Tab / Category to Cutlery, Molding or Bags.</p>
+              )}
+            </div>
           )}
 
           <div className="grid grid-cols-2 gap-3">
@@ -1036,6 +1051,7 @@ export default function InventoryPage() {
       is_active: r.is_active !== false,
       is_discontinued: r.is_discontinued === true,
       is_import: r.is_import === true,
+      production_line: r.production_line ?? '',
     })
     setErr('')
     setOpen(true)
@@ -1157,6 +1173,8 @@ export default function InventoryPage() {
       is_discontinued: form.is_discontinued,
       // Import flag only meaningful on finished products; store false otherwise.
       is_import: FINISHED_CATEGORY_VALUES.includes(form.category) ? !!form.is_import : false,
+      // Routes the SKU to a production board (Straw). Blank = routed by Tab (Cutlery, Molding, Bags).
+      production_line: form.production_line || null,
     }
     // Adding a brand-new item with a SKU that already exists would throw a raw
     // "duplicate key ... products_sku_unique" error. Catch it early with a clear message.
