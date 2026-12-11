@@ -360,7 +360,12 @@ const EditPanel = memo(function EditPanel({
                   if (t) setForm(p => ({ ...p, product_category: t }))
                   return
                 }
-                setForm(p => ({ ...p, product_category: v }))
+                // Keep Production line in step with the category the Cutlery/Molding/Bags boards read.
+                setForm(p => {
+                  const routed = ['CUTLERY', 'MOLDING', 'BAGS'].includes(v.toUpperCase())
+                  const line = routed ? v.toLowerCase() : (['cutlery', 'molding', 'bags'].includes(p.production_line) ? '' : p.production_line)
+                  return { ...p, product_category: v, production_line: line }
+                })
               }} className={inp + ' cursor-pointer'}>
                 <option value="">— None —</option>
                 {Array.from(new Set([...PRODUCT_TAB_OPTIONS, ...(form.product_category ? [form.product_category] : [])])).map(c => <option key={c} value={c}>{c}</option>)}
@@ -390,11 +395,17 @@ const EditPanel = memo(function EditPanel({
             <div>
               <label className="block text-xs text-gray-400 mb-1.5">Production line <span className="text-blue-400 font-normal">· which production board makes it</span></label>
               <select value={form.production_line} onChange={e => setForm(p => ({ ...p, production_line: e.target.value }))} className={inp + ' cursor-pointer'}>
-                <option value="">— Set by Tab / Category (Cutlery, Molding, Bags) —</option>
+                <option value="">— Not set —</option>
                 <option value="straw">Straw</option>
+                <option value="cutlery">Cutlery</option>
+                <option value="molding">Molding</option>
+                <option value="bags">Bags</option>
               </select>
+              {['cutlery', 'molding', 'bags'].includes(form.production_line) && (
+                <p className="mt-1 text-[11px] text-gray-400">Saving also sets Tab / Category to {form.production_line.toUpperCase()}, which is how the {form.production_line[0].toUpperCase() + form.production_line.slice(1)} production board finds it.</p>
+              )}
               {!form.production_line && !['CUTLERY', 'MOLDING', 'BAGS'].includes(String(form.product_category || '').toUpperCase()) && (
-                <p className="mt-1 text-[11px] text-amber-700">No production board will pick this up. Choose Straw here, or set the Tab / Category to Cutlery, Molding or Bags.</p>
+                <p className="mt-1 text-[11px] text-amber-700">No production board will pick this up. Choose the line that makes it.</p>
               )}
             </div>
           )}
@@ -1051,7 +1062,7 @@ export default function InventoryPage() {
       is_active: r.is_active !== false,
       is_discontinued: r.is_discontinued === true,
       is_import: r.is_import === true,
-      production_line: r.production_line ?? '',
+      production_line: r.production_line ?? (['CUTLERY', 'MOLDING', 'BAGS'].includes(String(r.product_category || '').toUpperCase()) ? String(r.product_category).toLowerCase() : ''),
     })
     setErr('')
     setOpen(true)
