@@ -1746,7 +1746,7 @@ function EditPanel({
                     <div className="flex items-center gap-2 rounded-md px-2 py-1.5 bg-red-50 border border-red-200">
                       <span className="text-red-600 text-xs shrink-0" aria-hidden>&#9888;</span>
                       <span className="text-[11px] text-red-700 font-medium min-w-0 flex-1">
-                        No production board will see <span className="font-mono font-bold">{line.sku}</span>: it has no product type or production line on the Inventory board. Set it there (Cutlery, Bags, Molding, or production line Straw) or production never gets a work order for this line.
+                        No production board will see <span className="font-mono font-bold">{line.sku}</span>: it has no production line. In Inventory &gt; Products &amp; Inventory, open this SKU and set Production line to Straw, or set Tab / Category to Cutlery, Molding or Bags. Until then production never gets a work order for this line.
                       </span>
                     </div>
                   )}
