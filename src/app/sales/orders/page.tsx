@@ -1850,7 +1850,7 @@ function EditPanel({
           {editing && (
             <div className="flex items-center gap-2 flex-wrap">
               <span className="text-[11px] text-gray-400">Customer email:</span>
-              <button type="button" onClick={onSendAck} disabled={emailBusy !== null} title="Email the Order Acknowledgement (items, quantities and prices) to the customer, with a blind copy to Rudy, Robert, Finance, Veejay and Shea" className="text-xs px-3 py-1.5 rounded-lg border border-blue-500/30 bg-blue-50 text-blue-700 hover:bg-blue-100 disabled:opacity-50 transition-colors">{emailBusy === 'ack' ? 'Sending…' : '\uD83D\uDCE7 Send Acknowledgement'}</button>
+              <button type="button" onClick={onSendAck} disabled={emailBusy !== null} title="Email the Order Acknowledgement (items, quantities and prices) to the customer, with a separate internal copy to Rudy, Robert, Finance, Veejay and Shea" className="text-xs px-3 py-1.5 rounded-lg border border-blue-500/30 bg-blue-50 text-blue-700 hover:bg-blue-100 disabled:opacity-50 transition-colors">{emailBusy === 'ack' ? 'Sending…' : '\uD83D\uDCE7 Send Acknowledgement'}</button>
               <button type="button" onClick={onOpenSOConfirm} disabled={emailBusy !== null || !canSendSO} title={canSendSO ? 'Send the Sales Order Confirmation (with confirmation pop-up)' : 'Add a customer, both addresses, payment terms and a line item first'} className="text-xs px-3 py-1.5 rounded-lg border border-emerald-600/30 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 disabled:opacity-50 transition-colors">{emailBusy === 'so' ? 'Sending…' : '\uD83D\uDCE7 Send SO Confirmation'}</button>
             </div>
           )}
@@ -2464,8 +2464,8 @@ export default function OrdersPage() {
         + `</div>`
         + `<p style="margin:18px 0 0">Thank you,<br/>beyondGREEN biotech</p>`
       const res = await fetch('/api/send-email', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
-        // Blind copy to Rudy, Robert, Finance, Veejay and Shea on every acknowledgement.
-        to, bcc: ['rudyp@beyondgreenbiotech.com', 'robert@beyondgreenbiotech.com', 'finance@beyondgreenbiotech.com', 'veejay.patell@byndgrn.com', 'shea@beyondgreenbiotech.com'], reply_to: 'accounting@byndgrn.com',
+        // The team (Rudy, Robert, Finance, Veejay, Shea) gets a separate internal copy, not a BCC.
+        to, internal_copy: true, reply_to: 'accounting@byndgrn.com',
         subject: `beyondGREEN \u2014 Order Received  |  PO ${pdfOrder.po_number || '\u2014'}  |  Order ${pdfOrder.order_number}`,
         html, brand: true, preheader: `Order ${pdfOrder.order_number} received, PO ${pdfOrder.po_number || ''}`.trim(),
       }) })
@@ -2476,7 +2476,7 @@ export default function OrdersPage() {
         await sb.from('sales_orders').update(stamp).eq('id', editingOrder.id)
         setEditingOrder(prev => prev ? { ...prev, ...stamp } : prev)
       }
-      alert('\u2713 Order Acknowledgement sent to ' + to + ' (blind copy to Rudy, Robert, Finance, Veejay and Shea).')
+      alert('\u2713 Order Acknowledgement sent to ' + to + ' (a separate internal copy goes to Rudy, Robert, Finance, Veejay and Shea).')
     } catch (e: any) { alert('Could not send acknowledgement: ' + (e?.message || e)) }
     setEmailBusy(null)
   }
@@ -2501,13 +2501,13 @@ export default function OrdersPage() {
         + `<p>Please review the attached confirmation and reply to this email to confirm.</p>`
         + `<p>Thank you,<br/>beyondGREEN biotech, Inc.<br/><span style="color:#6B7280">1202 E. Wakeham Ave., Santa Ana, CA 92705 \u00B7 finance@beyondgreenbiotech.com</span></p></div>`
       const res = await fetch('/api/send-email', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
-        to, bcc: 'Rudy@beyondgreenbiotech.com', reply_to: 'finance@beyondgreenbiotech.com',
+        to, internal_copy: true, reply_to: 'finance@beyondgreenbiotech.com',
         subject: `beyondGREEN \u2014 Sales Order Confirmation ${pdfOrder.order_number}  |  PO ${pdfOrder.po_number || '\u2014'}`,
         html, attachments: [{ filename: `Sales-Order-Confirmation-${pdfOrder.order_number}.pdf`, content: b64 }],
       }) })
       const j = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(j.error || 'Send failed')
-      alert('\u2713 Sales Order Confirmation sent to ' + to + ' (a copy also goes to Rudy@beyondgreenbiotech.com).')
+      alert('\u2713 Sales Order Confirmation sent to ' + to + ' (a separate internal copy goes to Rudy, Robert, Finance, Veejay and Shea).')
     } catch (e: any) { alert('Could not send SO confirmation: ' + (e?.message || e)) }
     setEmailBusy(null); setConfirmSOOpen(false)
   }

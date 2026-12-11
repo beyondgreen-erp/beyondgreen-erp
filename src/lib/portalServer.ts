@@ -139,6 +139,40 @@ export function eyebrow(text: string): string {
 }
 
 export const CLIENT_REPLY_TO = process.env.PORTAL_REPLY_TO || 'info@byndgrn.com'
+
+// Internal team copy of customer emails. The customer's email never carries a BCC; the team gets
+// its own separate copy with a banner on top, so nobody replies to the customer from it by mistake.
+export const TEAM_COPY = (process.env.TEAM_COPY_EMAILS || 'rudyp@beyondgreenbiotech.com,robert@beyondgreenbiotech.com,finance@beyondgreenbiotech.com,veejay.patell@byndgrn.com,shea@beyondgreenbiotech.com')
+  .split(',').map(s => s.trim()).filter(Boolean)
+export function internalBanner(customerTo: string): string {
+  return `<div style="margin:0 0 22px;padding:12px 16px;border:2px solid #d97706;background:#fffbeb;border-radius:10px;color:#92400e;font-size:13px;line-height:1.55;font-family:'Segoe UI',Helvetica,Arial,sans-serif">`
+    + `<strong>INTERNAL NOTIFICATION. DO NOT RESPOND.</strong><br>This is a copy of the email sent to the customer (${esc(customerTo)}). For reference only.</div>`
+}
+// Sign-in links (set-password / reset tokens) are never copied to the team.
+export function stripTokenLinks(html: string): string {
+  return String(html || '')
+    .replace(/href="[^"]*[?&]token=[^"]*"/gi, 'href="#"')
+    .replace(/https?:\/\/[^\s"'<>]*[?&]token=[^\s"'<>]*/gi, '[sign-in link removed]')
+}
+export async function sendTeamCopy(customerTo: string | string[], subject: string, html: string, opts: { shell?: boolean; attachments?: unknown[]; from?: string } = {}): Promise<boolean> {
+  if (!RESEND_API_KEY || !TEAM_COPY.length) return false
+  const who = Array.isArray(customerTo) ? customerTo.join(', ') : customerTo
+  const inner = internalBanner(who) + stripTokenLinks(html)
+  try {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        from: opts.from || `beyondGREEN <${FROM_EMAIL}>`,
+        to: TEAM_COPY,
+        subject: `[Internal copy] ${subject}`,
+        html: opts.shell === false ? inner : shell(inner, { preheader: 'Internal copy of a customer email. Do not respond. For reference only.' }),
+        attachments: Array.isArray(opts.attachments) && opts.attachments.length ? opts.attachments : undefined,
+      }),
+    })
+    return res.ok
+  } catch { return false }
+}
 export async function sendEmail(opts: { to: string[]; subject: string; html: string; replyTo?: string | null; cc?: string[]; bcc?: string[]; shell?: ShellOpts }): Promise<boolean> {
   if (!RESEND_API_KEY || !opts.to.length) return false
   try {
@@ -159,9 +193,11 @@ export async function sendEmail(opts: { to: string[]; subject: string; html: str
   } catch { return false }
 }
 
-// Client-facing email: no team names. Replies go to the shared inbox; the team gets a blind copy.
+// Client-facing email: no team names. Replies go to the shared inbox; the team gets a separate internal copy.
 export async function emailClient(to: string, subject: string, inner: string, opts: ShellOpts = {}): Promise<boolean> {
-  return sendEmail({ to: [to], bcc: [NOTIFY], replyTo: CLIENT_REPLY_TO, subject, html: inner, shell: opts })
+  const ok = await sendEmail({ to: [to], replyTo: CLIENT_REPLY_TO, subject, html: inner, shell: opts })
+  if (ok) await sendTeamCopy(to, subject, inner)
+  return ok
 }
 
 // ERP bell notification + email to the team.
