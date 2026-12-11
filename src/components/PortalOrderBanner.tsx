@@ -86,7 +86,7 @@ export default function PortalOrderBanner({
           <p className="text-xs text-[#7F1D1D] mt-1">This customer has no portal account. Send the Order Acknowledgement and every status update by email yourself.</p>
           <div className="flex flex-wrap items-center gap-2 mt-2">
             <button type="button" onClick={onSendAck} disabled={ackBusy || !saved}
-              title={saved ? 'Email the Order Acknowledgement and PDF to the customer' : 'Save the order first'}
+              title={saved ? 'Email the Order Acknowledgement to the customer' : 'Save the order first'}
               className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-[#B91C1C] text-white hover:bg-[#991B1B] disabled:opacity-50">
               {ackBusy ? 'Sending…' : 'Send Acknowledgement'}
             </button>
