@@ -2109,6 +2109,15 @@ export default function OrdersPage() {
   const [err, setErr] = useState('')
   const [loadError, setLoadError] = useState('')
 
+  // Re-read the product catalog each time the order window opens, so a SKU added to
+  // Inventory (or changed there) after this page loaded shows its real UOM conversion
+  // instead of a stale "Pieces per pack is not set" warning.
+  useEffect(() => {
+    if (!editOpen) return
+    sb.from('products').select('id,sku,product_name,unit_cost,wholesale_price,msrp,unit_of_measure,our_part_number,supplier_part_number,pieces_per_pack,packs_per_case,cases_per_pallet,case_qty').eq('is_active', true).order('sku')
+      .then(({ data }) => { if (data) setProducts(data as Product[]) })
+  }, [editOpen, sb])
+
   const load = useCallback(async () => {
     setLoading(true); setLoadError('')
     const [{ data: o, error: oErr }, { data: c }, { data: p }, { data: fl }, { data: wo }, { data: sh }, { data: pc }] = await Promise.all([
