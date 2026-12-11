@@ -1197,9 +1197,13 @@ function BuildTeam({ sb, releases, canEdit, onDone }: {
   }
   async function undo(r: Release) {
     const reason = window.prompt('Why undo this release?'); if (!reason) return
-    const { error } = await sb.rpc('walmart_unrelease', { p_release: r.id, p_reason: reason })
+    // A release made together with a "Log what was made" entry: if the quantity was wrong, the logged
+    // production has to come out too, or the SRPs are counted twice when the right number is logged again.
+    const entryId = (r as any).entry_id as string | null
+    const voidEntry = !!entryId && window.confirm(`These ${fmtN(r.qty)} ${meta(r.sku).short} were logged as production at the same time they were released.\n\nOK = the quantity was wrong: also take them out of production and inventory (then log the right number).\nCancel = they were made: keep them in stock and only undo the release.`)
+    const { data, error } = await sb.rpc('walmart_unrelease', { p_release: r.id, p_reason: reason, p_void_entry: voidEntry })
     if (error) { setErr(error.message); return }
-    onDone('Release undone.')
+    onDone((data as any)?.entry_removed ? 'Release undone and the logged production removed from inventory. Log the right number now.' : 'Release undone. The SRPs stay in stock (use Release logged SRPs to send them to a PO).')
   }
   const Card = ({ id, rows, claimed }: { id: string; rows: Release[]; claimed?: boolean }) => {
     const o = rows[0].walmart_board_orders
