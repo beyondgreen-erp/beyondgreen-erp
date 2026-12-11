@@ -946,7 +946,7 @@ async function emailCustomerOnStatus(orderId: string, kind: 'confirmed' | 'shipp
     html = `<p>Hi ${company},</p><p>Good news — your order <b>${ref}</b> has shipped${opts?.shipDate ? ' on ' + opts.shipDate : ''}.${track}</p><p>— beyondGREEN</p>`
   }
   try {
-    await fetch('/api/send-email', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ to, cc: 'accounting@byndgrn.com', subject, html }) })
+    await fetch('/api/send-email', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ to, cc: 'accounting@byndgrn.com', subject, html, internal_copy: true }) })
     await sb.from('comments').insert({ record_type: 'sales_order', record_id: orderId, author_email: 'system', content: `Customer email sent (${kind}) to ${to}` })
   } catch { /* email is best-effort */ }
 }

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { sendTeamCopy } from '@/lib/portalServer'
 import { createSupabaseAdminClient } from '@/lib/supabaseAdmin'
 
 export const dynamic = 'force-dynamic'
@@ -64,6 +65,7 @@ export async function POST(req: NextRequest) {
     })
     const body = await res.json().catch(() => ({}))
     if (!res.ok) return NextResponse.json({ error: (body as { message?: string })?.message || 'Email send failed' }, { status: 502 })
+    await sendTeamCopy(to, `Order Confirmation ${order.order_number || ''}`.trim(), html, { shell: false })
     try { await sb.from('sales_orders').update({ order_confirmation_sent_at: new Date().toISOString() }).eq('id', orderId) } catch { /* column may not exist; non-fatal */ }
     return NextResponse.json({ ok: true, id: (body as { id?: string })?.id || null })
   } catch (e) {

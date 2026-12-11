@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { timingSafeEqual } from 'crypto'
 import { createSupabaseServerClient } from '@/lib/supabase'
 import { createSupabaseAdminClient } from '@/lib/supabaseAdmin'
-import { shell } from '@/lib/portalServer'
+import { shell, sendTeamCopy } from '@/lib/portalServer'
 
 export const dynamic = 'force-dynamic'
 
@@ -65,7 +65,7 @@ async function authorize(req: NextRequest, recipients: string[]): Promise<{ ok: 
 export async function POST(req: NextRequest) {
   try {
     if (!RESEND_API_KEY) return NextResponse.json({ error: 'Email service not configured' }, { status: 500 })
-    const { to, cc, bcc, subject, html, text, reply_to, attachments, brand, preheader } = await req.json()
+    const { to, cc, bcc, subject, html, text, reply_to, attachments, brand, preheader, internal_copy } = await req.json()
     if (!to || !subject || (!html && !text)) return NextResponse.json({ error: 'Missing required fields' }, { status: 400 })
 
     const recipients = [...list(to), ...list(cc), ...list(bcc)]
@@ -92,6 +92,8 @@ from: `${brand ? 'beyondGREEN' : FROM_NAME} <${FROM_EMAIL}>`,
     })
     const data = await res.json()
     if (!res.ok) return NextResponse.json({ error: data.message || 'Failed to send email' }, { status: res.status })
+    // internal_copy: the team gets its own copy with an 'internal, do not respond' banner (never a BCC on the customer's email).
+    if (internal_copy && (html || text)) await sendTeamCopy(list(to), String(subject), String(html || `<pre>${String(text)}</pre>`), { shell: !!brand, attachments: Array.isArray(attachments) ? attachments : undefined })
     return NextResponse.json({ success: true, id: data.id, via: auth.via })
   } catch (err) {
     console.error('[send-email]', err)

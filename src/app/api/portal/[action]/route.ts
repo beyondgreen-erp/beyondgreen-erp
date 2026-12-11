@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { sendTeamCopy } from '@/lib/portalServer'
 import { createClient } from '@supabase/supabase-js'
 import { createServerClient } from '@supabase/ssr'
 import crypto from 'crypto'
@@ -92,15 +93,16 @@ async function ownsRecord(client: PortalClient, rt: string, rid: string): Promis
 }
 
 // ── Email helpers ─────────────────────────────────────────────
-// Client-facing email: no team names. Replies go to the shared inbox; the team gets a blind copy.
+// Client-facing email: no team names. Replies go to the shared inbox; the team gets a separate internal copy.
 async function sendClientEmail(to: string, subject: string, inner: string): Promise<boolean> {
   if (!RESEND_API_KEY || !to) return false
   try {
     const res = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ from: `beyondGREEN <${FROM_EMAIL}>`, to: [to], reply_to: [CLIENT_REPLY_TO], bcc: [NOTIFY], subject, html: shell(inner) }),
+      body: JSON.stringify({ from: `beyondGREEN <${FROM_EMAIL}>`, to: [to], reply_to: [CLIENT_REPLY_TO], subject, html: shell(inner) }),
     })
+    if (res.ok) await sendTeamCopy(to, subject, inner)
     return res.ok
   } catch { return false }
 }
