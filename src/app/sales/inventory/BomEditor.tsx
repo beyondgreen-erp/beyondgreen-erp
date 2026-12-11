@@ -228,9 +228,11 @@ function SlotRow({ slotKey, role, label, excludeSku, badge, onAdd, onDismiss, pa
       const { data } = await sb.from('products')
         .select('sku,product_name,category,unit_cost')
         .or(`sku.ilike.%${q}%,product_name.ilike.%${q}%`)
-        .neq('sku', excludeSku).neq('category', 'Finished Goods')
-        .order('sku').limit(8)
-      setResults((data ?? []) as SearchResult[]); setOpen(true)
+        .neq('sku', excludeSku)
+        .order('sku').limit(40)
+      // category <> 'Finished Goods' in SQL also drops items with no category (NULL), which hid
+      // print plates and other components. Filter finished goods out here instead.
+      setResults(((data ?? []) as SearchResult[]).filter(r => r.category !== 'Finished Goods').slice(0, 8)); setOpen(true)
     }, 180)
     return () => clearTimeout(t)
   }, [q, sb, excludeSku])
@@ -549,9 +551,11 @@ export default function BomEditor({ product, onClose, onUpdate }: Props) {
       const { data } = await sb.from('products')
         .select('sku,product_name,category,unit_cost')
         .or(`sku.ilike.%${addQuery}%,product_name.ilike.%${addQuery}%`)
-        .neq('sku', product.sku).neq('category', 'Finished Goods')
-        .order('sku').limit(8)
-      setSearchResults((data ?? []) as SearchResult[]); setShowDrop(true)
+        .neq('sku', product.sku)
+        .order('sku').limit(40)
+      // category <> 'Finished Goods' in SQL also drops items with no category (NULL), which hid
+      // print plates and other components. Filter finished goods out here instead.
+      setSearchResults(((data ?? []) as SearchResult[]).filter(r => r.category !== 'Finished Goods').slice(0, 8)); setShowDrop(true)
     }, 180)
     return () => clearTimeout(t)
   }, [addQuery, sb, product.sku])
