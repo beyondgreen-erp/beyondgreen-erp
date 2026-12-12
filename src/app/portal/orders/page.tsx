@@ -244,7 +244,7 @@ function OrdersBody() {
             <tbody>{sourcing.map((s: any) => (
               <tr key={s.id} className="border-t border-[#F3F4F8]">
                 <td className="px-4 py-2 font-semibold text-gray-700">{s.name}</td>
-                <td className="text-right">{s.quantity != null ? qty(s.quantity) : '—'}</td>
+                <td className="text-right">{s.quantity ? qty(s.quantity) : '—'}</td>
                 <td className="pl-4 text-gray-500">{fmtDate(s.started)}</td>
                 <td className="text-right px-4 whitespace-nowrap"><span className="inline-flex flex-col items-end gap-0.5"><Pill tone={s.stage?.tone}>{s.stage?.label}</Pill>{s.stage?.detail ? <span className="text-[10px] text-gray-400">{s.stage.detail}</span> : null}</span></td>
               </tr>
