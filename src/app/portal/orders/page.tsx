@@ -177,16 +177,18 @@ function OrdersBody() {
   const { account } = usePortal()
   const [data, setData] = useState<any>(null)
   const [catalog, setCatalog] = useState<any>(null)
-  const [tab, setTab] = useState<'open' | 'history' | 'invoices' | 'web'>('open')
+  const [tab, setTab] = useState<'open' | 'sourcing' | 'history' | 'invoices' | 'web'>('open')
+  const [sourcing, setSourcing] = useState<any[]>([])
   const [ordering, setOrdering] = useState<any[] | null>(null)
   const [toast, setToast] = useState('')
 
   const load = useCallback(async () => {
-    const [o, c] = await Promise.all([api('orders'), api('catalog')])
-    setData(o.data); setCatalog(c.data)
+    const [o, c, s] = await Promise.all([api('orders'), api('catalog'), api('sourcing')])
+    setData(o.data); setCatalog(c.data); setSourcing(s.data?.items || [])
   }, [])
   useEffect(() => { load() }, [load])
   useEffect(() => { if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('new') === '1') setOrdering([]) }, [])
+  useEffect(() => { if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('tab') === 'sourcing') setTab('sourcing') }, [])
   // Reorder link from the overview: /portal/orders?reorder=<sales order id>
   useEffect(() => {
     const id = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('reorder') : null
@@ -209,7 +211,7 @@ function OrdersBody() {
   }
 
   if (!data) return <Empty>Loading your orders…</Empty>
-  const tabs: [typeof tab, string, number][] = [['open', 'Open orders', open.length], ['history', 'History', closed.length + (data.past_shipments?.length || 0)], ['invoices', 'Invoices', data.invoices?.length || 0], ['web', 'Placed online', pendingWeb]]
+  const tabs: [typeof tab, string, number][] = [['open', 'Open orders', open.length], ['sourcing', 'Sourcing', sourcing.filter((s: any) => s.stage?.label !== 'Received').length], ['history', 'History', closed.length + (data.past_shipments?.length || 0)], ['invoices', 'Invoices', data.invoices?.length || 0], ['web', 'Placed online', pendingWeb]]
 
   return (
     <div className="space-y-4">
@@ -234,6 +236,21 @@ function OrdersBody() {
       </div>
 
       {tab === 'open' && (open.length ? <div className="space-y-2">{open.map((o: any) => <OrderCard key={o.id} o={o} onReorder={reorder} />)}</div> : <Empty>No open orders right now.</Empty>)}
+
+      {tab === 'sourcing' && (sourcing.length ? (
+        <div className={`${cardCls} overflow-x-auto`}>
+          <p className="px-4 pt-3 text-xs text-gray-500">Items we are sourcing for you outside of a sales order, with where each one stands. Items bought for an order show on that order.</p>
+          <table className="w-full text-sm min-w-[520px]"><thead><tr className="text-gray-400 text-[10px] uppercase"><th className="text-left px-4 py-2.5">Item</th><th className="text-right py-2.5">Quantity</th><th className="text-left py-2.5 pl-4">Started</th><th className="text-right px-4 py-2.5">Status</th></tr></thead>
+            <tbody>{sourcing.map((s: any) => (
+              <tr key={s.id} className="border-t border-[#F3F4F8]">
+                <td className="px-4 py-2 font-semibold text-gray-700">{s.name}</td>
+                <td className="text-right">{s.quantity != null ? qty(s.quantity) : '—'}</td>
+                <td className="pl-4 text-gray-500">{fmtDate(s.started)}</td>
+                <td className="text-right px-4 whitespace-nowrap"><span className="inline-flex flex-col items-end gap-0.5"><Pill tone={s.stage?.tone}>{s.stage?.label}</Pill>{s.stage?.detail ? <span className="text-[10px] text-gray-400">{s.stage.detail}</span> : null}</span></td>
+              </tr>
+            ))}</tbody></table>
+        </div>
+      ) : <Empty>Nothing is being sourced for you right now.</Empty>)}
 
       {tab === 'history' && (
         <div className="space-y-2">

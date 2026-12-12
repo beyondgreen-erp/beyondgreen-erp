@@ -68,6 +68,9 @@ function lineStage(l: any, order: { label: string; tone: any }): { label: string
   if (manual) return manual
   const wo = String(l.wo_status || '').toLowerCase()
   const woStarted = /qc|quality|complete|progress|production|running/.test(wo)
+  // A purchase request that was never placed should not read "Sourcing" on an order that is
+  // already in production or QC: the order's own stage is the better answer then.
+  if (l.buy && (l.buy as Buy).rank === 0 && ['Preparing Production', 'In Production', 'Quality Check'].includes(order.label)) return order
   // Bought-in item (print plate, packaging, resale goods): show where the purchase is.
   if (l.buy) {
     const b = l.buy as Buy
@@ -151,6 +154,106 @@ async function customerItems(customerId: string): Promise<any[]> {
     Object.values(items).forEach((i: any) => { const p = byId[i.product_id]; if (p) { i.name = p.product_name; i.case_qty = p.case_qty; i.image = p.product_image_url; i.discontinued = !!p.is_discontinued } })
   }
   return Object.values(items).filter((i: any) => !i.discontinued).sort((a: any, b: any) => (b.last_ordered || b.quoted_on || '').localeCompare(a.last_ordered || a.quoted_on || ''))
+}
+
+// ── Sourcing and samples (shared by every client portal) ──────────────────────
+// Settings live in portal_config so staff can change them in the ERP without a deploy.
+const SAMPLE_CAP_KEY = 'sample_ship_cap_usd'          // shipping we cover per sample request; empty = not decided
+const SAMPLE_NOTIFY_KEY = 'sample_notify_emails'      // who hears about new sample requests (comma separated)
+async function portalSetting(key: string): Promise<string | null> {
+  const { data } = await admin.from('portal_config').select('value').eq('key', key).maybeSingle()
+  const v = (data as any)?.value
+  return v == null || String(v).trim() === '' ? null : String(v).trim()
+}
+function capOf(v: string | null): number | null {
+  if (v == null) return null
+  const n = Number(v)
+  return Number.isFinite(n) && n >= 0 ? n : null
+}
+async function sampleNotifyList(): Promise<string[]> {
+  const v = await portalSetting(SAMPLE_NOTIFY_KEY)
+  const list = String(v || '').split(',').map(s => s.trim()).filter(s => EMAIL_RE.test(s))
+  return list.length ? list : [NOTIFY]
+}
+function shippingNote(cap: number | null): string {
+  if (cap == null) return 'Our team will confirm shipping with you before your samples go out.'
+  if (cap === 0) return 'Shipping on samples is billed to your account. Our team will confirm the cost with you before your samples go out.'
+  return `We cover shipping on each sample request up to ${'$' + cap.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}. If shipping costs more, we will confirm the difference with you before your samples go out.`
+}
+
+// Words that identify a customer on the Purchasing board's "Customer / Project" field.
+// "Civil Doody LLC" -> "civil doody". Short or generic names are skipped so nothing matches by accident.
+const NAME_SUFFIX = /\b(llc|l\.l\.c\.|inc|incorporated|corp|corporation|co|company|ltd|limited|lp|llp|pllc|group|the)\b\.?/gi
+function projectKeys(names: string[]): string[] {
+  const out = new Set<string>()
+  for (const n of names) {
+    const k = String(n || '').replace(NAME_SUFFIX, ' ').replace(/[^A-Za-z0-9& ]+/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase()
+    if (k.length >= 5) out.add(k)
+  }
+  return Array.from(out)
+}
+function sourcingStage(status: string | null, eta: string | null): { label: string; tone: string; detail?: string } {
+  const r = buyRank(status)
+  const when = eta ? etaDay(String(eta).slice(0, 10)) : null
+  if (r >= 4) return { label: 'Received', tone: 'green', detail: 'In our warehouse' }
+  if (r === 3) return { label: 'Partially Received', tone: 'blue', detail: when ? `Balance expected ${when}` : undefined }
+  if (r === 2) return { label: 'In Transit to Us', tone: 'blue', detail: when ? `Expected ${when}` : undefined }
+  if (r === 1) return { label: 'Ordered', tone: 'blue', detail: when ? `Expected ${when}` : 'Ordered, date to be confirmed' }
+  return { label: 'Sourcing', tone: 'amber', detail: 'Being quoted and ordered' }
+}
+
+// Items we are sourcing (buying in) for a customer outside of a sales order: Purchasing board
+// rows whose Customer / Project names the customer. Items bought for one of their sales orders
+// already show on that order's lines, so they are left out here. Supplier, PO numbers and costs
+// are never sent to the portal.
+async function customerSourcing(customerId: string): Promise<any[]> {
+  const { data: cust } = await admin.from('customers').select('company_name, merged_from_names').eq('id', customerId).maybeSingle()
+  const keys = projectKeys([(cust as any)?.company_name, ...(((cust as any)?.merged_from_names || []) as string[])])
+  if (!keys.length) return []
+  const orders = await customerOrders(customerId)
+  const orderIds = new Set(orders.map(o => o.id))
+  const orderNums = new Set(orders.map(o => String(o.order_number || '').trim()).filter(Boolean))
+  const or = keys.map(k => `customer_project.ilike."*${k}*"`).join(',')
+  const { data } = await admin.from('purchasing_requests')
+    .select('id, name, custom_name, customer_project, status, qty_ordered, qty_received, estimated_dock_date, date_received, source_sales_order_id, order_ref, created_at, updated_at')
+    .or(or).not('is_active', 'is', false).not('status', 'in', '("PO Canceled","Cancelled","Canceled")')
+    .order('created_at', { ascending: false }).limit(200)
+  const cutoff = Date.now() - 1000 * 60 * 60 * 24 * 60
+  return ((data || []) as any[])
+    .filter(r => {
+      if (r.source_sales_order_id && orderIds.has(r.source_sales_order_id)) return false
+      if (r.order_ref && orderNums.has(String(r.order_ref).trim())) return false
+      const lead = /^\s*(\d{4,})\b/.exec(String(r.customer_project || ''))
+      if (lead && orderNums.has(lead[1])) return false
+      // Received items stay on the list for 60 days, then drop off.
+      if (buyRank(r.status) >= 4) {
+        const d = new Date(r.date_received || r.updated_at || r.created_at).getTime()
+        if (Number.isFinite(d) && d < cutoff) return false
+      }
+      return true
+    })
+    .map(r => {
+      const raw = String(r.custom_name || r.name || '').trim()
+      // Drop the "SKU — " prefix and any (internal note) in brackets from the board's item name.
+      const base = raw.includes(' — ') && !r.custom_name ? raw.split(' — ').slice(1).join(' — ') : raw
+      const name = base.replace(/\s*\([^)]*\)\s*/g, ' ').replace(/\s+/g, ' ').trim() || base
+      return {
+        id: r.id, name, quantity: r.qty_ordered != null ? num(r.qty_ordered) : null, received: r.qty_received != null ? num(r.qty_received) : null,
+        stage: sourcingStage(r.status, r.estimated_dock_date), eta: buyRank(r.status) < 4 ? r.estimated_dock_date : null,
+        received_on: r.date_received, started: r.created_at, updated: r.updated_at,
+      }
+    })
+}
+
+function sampleStage(r: any): { label: string; tone: string } {
+  const s = String(r.status || '').toLowerCase()
+  if (s.includes('cancel') || s.includes('unfulfill')) return { label: 'Cancelled', tone: 'red' }
+  if (s.includes('deliver')) return { label: 'Delivered', tone: 'green' }
+  if (s.includes('ship')) return { label: 'Shipped', tone: 'green' }
+  if (s.includes('hold')) return { label: 'On Hold', tone: 'amber' }
+  if (s.includes('ready')) return { label: 'Packing', tone: 'blue' }
+  if (s.includes('complete')) return { label: 'Completed', tone: 'green' }
+  return { label: 'Requested', tone: 'amber' }
 }
 
 // ═══════════════════════════════ GET ═══════════════════════════════
@@ -273,6 +376,39 @@ export async function GET(req: NextRequest, { params }: { params: { action: stri
     const list = acct.customer_id ? await customerItems(acct.customer_id) : []
     const search = q.length >= 2 ? list.filter((i: any) => `${i.sku || ''} ${i.name || ''} ${i.description || ''}`.toLowerCase().includes(q)).slice(0, 25) : []
     return J({ approved, items: list, search })
+  }
+
+  // Items we are sourcing for this customer outside a sales order, with where each one stands.
+  if (action === 'sourcing') {
+    if (!acct.customer_id) return J({ items: [] })
+    return J({ items: await customerSourcing(acct.customer_id) })
+  }
+
+  // Sample requests: what they can pick, where it ships by default, our shipping coverage, and past requests.
+  if (action === 'samples') {
+    const cap = capOf(await portalSetting(SAMPLE_CAP_KEY))
+    const own = acct.customer_id ? (await customerItems(acct.customer_id)).map((i: any) => ({ key: i.key, sku: i.sku, name: i.name || i.description, unit: i.unit })) : []
+    const { data: cat } = await admin.from('portal_catalog_items').select('id, sku, category, name, pack').eq('is_visible', true).order('sort')
+    let ship_to: string | null = null, requests: any[] = []
+    if (acct.customer_id) {
+      const { data: cu } = await admin.from('customers').select('shipping_address').eq('id', acct.customer_id).maybeSingle()
+      ship_to = (cu as any)?.shipping_address || null
+      const since = new Date(Date.now() - 1000 * 60 * 60 * 24 * 365).toISOString()
+      const { data: ss } = await admin.from('sample_submissions')
+        .select('id, product, status, group_name, ship_to_address, shipped_via, tracking_number, shipped_at, delivered_at, estimated_delivery_date, created_at')
+        .eq('customer_id', acct.customer_id).gte('created_at', since).order('created_at', { ascending: false }).limit(40)
+      const list = (ss || []) as any[]
+      const linesBy: Record<string, any[]> = {}
+      if (list.length) {
+        const { data: ls } = await admin.from('sample_submission_lines').select('sample_id, line_number, name, sku, quantity, uom').in('sample_id', list.map(r => r.id)).order('line_number')
+        for (const l of (ls || []) as any[]) (linesBy[l.sample_id] ||= []).push({ name: l.name, sku: l.sku, quantity: num(l.quantity), unit: l.uom })
+      }
+      requests = list.map(r => ({
+        id: r.id, date: r.created_at, stage: sampleStage(r), product: r.product, lines: linesBy[r.id] || [], ship_to: r.ship_to_address,
+        carrier: r.shipped_via, tracking: r.tracking_number, shipped_on: r.shipped_at, delivered_on: r.delivered_at, eta: r.estimated_delivery_date,
+      }))
+    }
+    return J({ approved, cap, shipping_note: shippingNote(cap), own, catalog: (cat || []) as any[], ship_to, contact: { name: acct.name, email: acct.email, phone: acct.phone, company }, requests })
   }
 
   if (action === 'projects') {
@@ -681,6 +817,64 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
     return J({ ok: true, request_number: r.request_number })
   }
 
+  // Sample request: picked products and quantities plus a mailing address. Lands on the ERP
+  // Samples board (Pending Sample Shipments) and notifies the samples team.
+  if (action === 'sample-request') {
+    if (!approved) return bad('Your account is waiting for approval. Please message us and we will send your samples.', 403)
+    const since = new Date(Date.now() - 1000 * 60 * 60 * 24).toISOString()
+    const { count: today } = await admin.from('sample_submissions').select('id', { count: 'exact', head: true }).eq('created_by', `client-portal:${acct.email}`).gte('created_at', since)
+    if ((today || 0) >= 10) return bad('You have sent several sample requests today. Please message us for anything more.', 429)
+    const own = await customerItems(acct.customer_id as string)
+    const ownBy: Record<string, any> = {}; own.forEach((i: any) => { ownBy[i.key] = i })
+    const picked = (Array.isArray(body.lines) ? body.lines : []).slice(0, 15)
+    const catIds = picked.filter((l: any) => l.source === 'catalog').map((l: any) => Number(l.id)).filter((n: number) => Number.isFinite(n) && n > 0)
+    const catBy: Record<string, any> = {}
+    if (catIds.length) { const { data: cs } = await admin.from('portal_catalog_items').select('id, sku, name, is_visible').in('id', catIds); (cs || []).forEach((c: any) => { if (c.is_visible) catBy[String(c.id)] = c }) }
+    const lines: any[] = []
+    for (const l of picked) {
+      const q = Math.floor(num(l.quantity))
+      if (q < 1 || q > 500) return bad('Each sample quantity must be between 1 and 500.')
+      if (l.source === 'own') {
+        const it = ownBy[String(l.key || '').trim().toUpperCase()]
+        if (!it) return bad('One of the products is not on your account. Please pick it again.')
+        lines.push({ name: it.name || it.description || it.sku, sku: it.sku || null, product_id: isUuid(it.product_id) ? it.product_id : null, quantity: q, uom: it.unit || null })
+      } else if (l.source === 'catalog') {
+        const c = catBy[String(Number(l.id))]
+        if (!c) return bad('One of the products is no longer available. Please pick it again.')
+        lines.push({ name: c.name, sku: c.sku || null, product_id: null, quantity: q, uom: null })
+      } else {
+        const d = str(l.description, 200)
+        if (!d) continue
+        lines.push({ name: d, sku: null, product_id: null, quantity: q, uom: null })
+      }
+    }
+    if (!lines.length) return bad('Add at least one product.')
+    const to = body.ship_to || {}
+    const rcpt = { name: str(to.name, 120), company: str(to.company, 160), email: str(to.email, 200).toLowerCase(), phone: str(to.phone, 40), line1: str(to.line1, 200), line2: str(to.line2, 200), city: str(to.city, 100), state: str(to.state, 60), zip: str(to.zip, 20), country: str(to.country, 60) || 'USA' }
+    if (!rcpt.name || !rcpt.line1 || !rcpt.city || !rcpt.state || !rcpt.zip) return bad('Please fill in the recipient name and full mailing address.')
+    if (rcpt.email && !EMAIL_RE.test(rcpt.email)) return bad('Please enter a valid recipient email, or leave it blank.')
+    const address = [rcpt.name, rcpt.company, rcpt.line1, rcpt.line2, `${rcpt.city}, ${rcpt.state} ${rcpt.zip}`, rcpt.country, rcpt.phone ? `Phone: ${rcpt.phone}` : ''].filter(Boolean).join('\n')
+    const cap = capOf(await portalSetting(SAMPLE_CAP_KEY))
+    const summary = lines.map(l => `${l.quantity} x ${l.sku ? l.sku + ' ' : ''}${l.name}`).join('; ').slice(0, 500)
+    const notes = str(body.notes, 1000)
+    const { data: ins, error } = await admin.from('sample_submissions').insert({
+      name: `${company}: ${rcpt.name}`.slice(0, 200), requesting_facility: 'bG SACA', requestor: acct.name || acct.email, customer_email: acct.email,
+      recipient_email: rcpt.email || null, customer_type: 'Client portal', product: summary, status: null, group_name: 'Pending Sample Shipments',
+      ship_to_address: address, customer_id: acct.customer_id, is_custom_request: false, tagged_people: [], attachments: [],
+      note: [`Requested in the client portal by ${acct.name || acct.email} (${acct.email}).`, `Shipping coverage at request time: ${cap == null ? 'not set (confirm with the client)' : '$' + cap + ' per request'}.`, notes].filter(Boolean).join('\n'),
+      created_by: `client-portal:${acct.email}`, position: Date.now(),
+    }).select('id').single()
+    if (error || !ins) return bad('Could not send your sample request. Please try again.', 500)
+    const sid = (ins as any).id
+    await admin.from('sample_submission_lines').insert(lines.map((l, i) => ({ sample_id: sid, line_number: i + 1, name: l.name, sku: l.sku, quantity: l.quantity, product_id: l.product_id, uom: l.uom })))
+    const rows = lines.map(l => `<tr><td style="padding:4px 8px;border-bottom:1px solid #eee">${esc(l.sku || '')}</td><td style="padding:4px 8px;border-bottom:1px solid #eee">${esc(l.name)}</td><td style="padding:4px 8px;border-bottom:1px solid #eee;text-align:right">${l.quantity.toLocaleString('en-US')}${l.uom ? ' ' + esc(l.uom) : ''}</td></tr>`).join('')
+    const table = `<table style="border-collapse:collapse;font-size:13px;width:100%;margin:8px 0">${rows}</table>`
+    const addrHtml = `<p style="margin:6px 0 0;font-size:13px;white-space:pre-wrap">${esc(address)}</p>`
+    await notifyTeam({ to: await sampleNotifyList(), from: acct.email, subject: `Sample request from the client portal: ${company}`, message: `${company} requested samples in the client portal (${lines.length} item${lines.length === 1 ? '' : 's'}) for ${rcpt.name}.`, html: `<p style="margin:0 0 6px;font-size:16px;font-weight:700">New sample request</p><p style="margin:0 0 8px;font-size:14px"><strong>${esc(company)}</strong> · requested by ${esc(acct.name || acct.email)}</p>${table}<p style="margin:8px 0 0;font-size:13px;font-weight:700">Ship to</p>${addrHtml}${notes ? `<p style="margin:8px 0 0;font-size:13px;white-space:pre-wrap">${esc(notes)}</p>` : ''}<p style="margin:10px 0 0;font-size:12px;color:#6b7280">Shipping coverage: ${cap == null ? 'not set yet, so please confirm shipping with the client.' : '$' + esc(cap) + ' per request. Anything above is billed to the client.'}</p>`, contextPath: '/operations/samples', replyTo: acct.email })
+    await emailClient(acct.email, `We received your sample request`, `<p style="margin:0 0 10px;font-size:17px;font-weight:700">Sample request received</p><p style="margin:0 0 8px;font-size:14px;line-height:1.6">Thank you, ${esc(acct.name || company)}. We received your sample request and our team will get it packed. You will get an email with tracking once it ships.</p>${table}<p style="margin:8px 0 0;font-size:13px;font-weight:700">Shipping to</p>${addrHtml}<p style="margin:10px 0 0;font-size:13px;line-height:1.6">${esc(shippingNote(cap))}</p>${button(`${PORTAL_URL}/portal/samples`, 'Track your samples')}`)
+    return J({ ok: true, id: sid })
+  }
+
   if (action === 'order-cancel') {
     const { data: r } = await admin.from('portal_order_requests').select('id, status, request_number').eq('id', str(body.id, 60)).eq('portal_client_id', acct.id).maybeSingle()
     if (!r) return bad('not found', 404)
@@ -871,6 +1065,23 @@ async function staffAction(action: string, body: any, staff: string): Promise<Ne
     if (error) return bad(error.message, 500)
     return J({ ok: true, by: staff })
   }
+  // Sample request settings for every client portal: shipping we cover per request, and who is notified.
+  if (action === 'staff-sample-settings') {
+    if (body.save) {
+      const capRaw = String(body.cap ?? '').trim()
+      if (capRaw !== '' && !(Number.isFinite(Number(capRaw)) && Number(capRaw) >= 0 && Number(capRaw) <= 10000)) return bad('Enter a dollar amount from 0 to 10,000, or leave it blank.')
+      const emails = String(body.notify ?? '').split(',').map(s => s.trim()).filter(Boolean)
+      if (emails.some(e => !EMAIL_RE.test(e))) return bad('One of the notify emails is not valid.')
+      const rows = [{ key: SAMPLE_CAP_KEY, value: capRaw === '' ? '' : String(Number(capRaw)) }, { key: SAMPLE_NOTIFY_KEY, value: emails.join(',') }]
+      const { error } = await admin.from('portal_config').upsert(rows, { onConflict: 'key' })
+      if (error) return bad(error.message, 500)
+    }
+    const cap = capOf(await portalSetting(SAMPLE_CAP_KEY))
+    const notifyRaw = await portalSetting(SAMPLE_NOTIFY_KEY)
+    const { data: recent } = await admin.from('sample_submissions').select('id, name, product, status, group_name, created_at').like('created_by', 'client-portal:%').order('created_at', { ascending: false }).limit(25)
+    return J({ cap, notify: notifyRaw || '', notify_effective: await sampleNotifyList(), shipping_note: shippingNote(cap), recent: recent || [], by: staff })
+  }
+
   // Invite a current client: link to the ERP customer, approve, and email a set-password link.
   // Used both for direct invites and for approving an access request.
   if (action === 'staff-invite') {

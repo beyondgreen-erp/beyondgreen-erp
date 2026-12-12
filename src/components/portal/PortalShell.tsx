@@ -50,6 +50,7 @@ const NAV: NavItem[] = [
   { href: '/portal/products', label: 'Products', icon: 'M4 7l8-4 8 4v10l-8 4-8-4zM4 7l8 4 8-4M12 11v10' },
   { href: '/portal/quotes', label: 'Quotes', icon: 'M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6' },
   { href: '/portal/projects', label: 'Projects', icon: 'M4 6h16M4 12h16M4 18h10' },
+  { href: '/portal/samples', label: 'Samples', icon: 'M4 8l8-4 8 4-8 4-8-4zm0 0v8l8 4 8-4V8M9 6.5l8 4' },
   { href: '/portal/documents', label: 'Documents', icon: 'M4 5h6l2 2h8v12H4zM4 9h16' },
   { href: '/portal/reports', label: 'Impact reports', icon: 'M5 20V10M12 20V4M19 20v-7' },
   { href: '/portal/book', label: 'Book a call', icon: 'M4 6h16v14H4zM4 10h16M8 3v5M16 3v5' },
