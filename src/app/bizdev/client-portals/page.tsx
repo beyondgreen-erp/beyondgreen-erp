@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createSupabaseBrowserClient } from '@/lib/supabase'
 import ClientPortalOps, { usePortalOpsCounts } from '@/components/portal/ClientPortalOps'
 import PortalCatalogAdmin from '@/components/portal/PortalCatalogAdmin'
+import PortalSampleSettings from '@/components/portal/PortalSampleSettings'
 
 const GREEN = '#037f4c'
 const PORTAL_URL = 'https://portal.byndgrn.com/portal'
@@ -130,9 +131,9 @@ export default function ClientPortalsAdmin() {
   const [sharedByCust, setSharedByCust] = useState<Record<string, number>>({})
   const [loading, setLoading] = useState(true)
   const [me, setMe] = useState('')
-  const [tab, setTab] = useState<'clients' | 'messages' | 'signups' | 'orders' | 'calls' | 'docs' | 'catalog'>('clients')
+  const [tab, setTab] = useState<'clients' | 'messages' | 'signups' | 'orders' | 'calls' | 'docs' | 'catalog' | 'samples'>('clients')
   const opsCounts = usePortalOpsCounts()
-  useEffect(() => { const t = new URLSearchParams(window.location.search).get('tab'); if (t && ['clients', 'messages', 'signups', 'orders', 'calls', 'docs', 'catalog'].includes(t)) setTab(t as any) }, [])
+  useEffect(() => { const t = new URLSearchParams(window.location.search).get('tab'); if (t && ['clients', 'messages', 'signups', 'orders', 'calls', 'docs', 'catalog', 'samples'].includes(t)) setTab(t as any) }, [])
   const [modalOpen, setModalOpen] = useState(false)
   const [editing, setEditing] = useState<Client | null>(null)
   const [copied, setCopied] = useState(false)
@@ -200,13 +201,15 @@ export default function ClientPortalsAdmin() {
       <div className="flex flex-wrap items-center gap-2 mb-4">
         <button onClick={() => setTab('clients')} className={`text-sm font-semibold rounded-lg px-3 py-1.5 ${tab === 'clients' ? 'text-white' : 'text-gray-500 bg-white border border-[#E4E6EE]'}`} style={tab === 'clients' ? { background: GREEN } : {}}>Accounts</button>
         <button onClick={() => setTab('messages')} className={`text-sm font-semibold rounded-lg px-3 py-1.5 flex items-center gap-1.5 ${tab === 'messages' ? 'text-white' : 'text-gray-500 bg-white border border-[#E4E6EE]'}`} style={tab === 'messages' ? { background: GREEN } : {}}>Messages {unread > 0 && <span className="bg-red-500 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full">{unread}</span>}</button>
-        {([['signups', 'Access requests', opsCounts.signups], ['orders', 'Portal orders', opsCounts.orders], ['calls', 'Calls', opsCounts.calls], ['docs', 'Client documents', 0], ['catalog', 'Product catalog', 0]] as const).map(([k, label, n]) => (
+        {([['signups', 'Access requests', opsCounts.signups], ['orders', 'Portal orders', opsCounts.orders], ['calls', 'Calls', opsCounts.calls], ['docs', 'Client documents', 0], ['catalog', 'Product catalog', 0], ['samples', 'Sample requests', 0]] as const).map(([k, label, n]) => (
           <button key={k} onClick={() => setTab(k)} className={`text-sm font-semibold rounded-lg px-3 py-1.5 flex items-center gap-1.5 ${tab === k ? 'text-white' : 'text-gray-500 bg-white border border-[#E4E6EE]'}`} style={tab === k ? { background: GREEN } : {}}>{label} {n > 0 && <span className="bg-red-500 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full">{n}</span>}</button>
         ))}
       </div>
 
       {tab === 'catalog' ? (
         <PortalCatalogAdmin />
+      ) : tab === 'samples' ? (
+        <PortalSampleSettings />
       ) : (tab === 'signups' || tab === 'orders' || tab === 'calls' || tab === 'docs') ? (
         <ClientPortalOps view={tab} me={me} />
       ) : tab === 'clients' ? (
