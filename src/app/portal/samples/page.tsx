@@ -17,13 +17,14 @@ function trackUrl(carrier: string | null, num: string | null): string | null {
 }
 
 // Best guess at splitting a saved one-block address into the form fields. The client can edit it.
+// Handles "Street, Suite, City, ST 12345", "Street, City, ST, 12345" and one-per-line addresses.
 function splitAddress(a: string | null): Partial<ShipTo> {
-  const parts = String(a || '').split(/\n|,(?=\s*[A-Za-z])/).map(s => s.trim()).filter(Boolean)
-  if (!parts.length) return {}
-  const last = parts[parts.length - 1]
-  const m = /^(.*?)[,\s]+([A-Za-z]{2})\s+(\d{5}(?:-\d{4})?)$/.exec(last)
-  if (m && parts.length >= 2) return { line1: parts[0], line2: parts.slice(1, -1).join(', '), city: m[1].replace(/,$/, ''), state: m[2].toUpperCase(), zip: m[3] }
-  return { line1: parts.join(', ') }
+  const flat = String(a || '').split('\n').map(s => s.trim()).filter(Boolean).join(', ').replace(/,?\s*(USA|US|United States)\s*$/i, '')
+  if (!flat) return {}
+  const m = /^(.*),\s*([^,]+?),\s*([A-Za-z]{2})[,\s]+(\d{5}(?:-\d{4})?)$/.exec(flat)
+  if (!m) return { line1: flat }
+  const street = m[1].split(',').map(s => s.trim()).filter(Boolean)
+  return { line1: street[0] || '', line2: street.slice(1).join(', '), city: m[2].trim(), state: m[3].toUpperCase(), zip: m[4] }
 }
 
 function SamplesBody() {
