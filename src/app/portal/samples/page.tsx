@@ -2,7 +2,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export const dynamic = 'force-dynamic'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import PortalShell, { api, GREEN, INK, cardCls, inputCls, labelCls, btnCls, btnGhostCls, fmtDate, qty, Pill, Empty } from '@/components/portal/PortalShell'
+import PortalShell, { api, GREEN, INK, cardCls, inputCls, labelCls, btnCls, btnGhostCls, fmtDate, money, qty, Pill, Empty } from '@/components/portal/PortalShell'
 
 type Line = { uid: string; source: 'own' | 'catalog' | 'other'; key?: string; id?: number; sku?: string | null; name: string; quantity: number }
 type ShipTo = { name: string; company: string; email: string; phone: string; line1: string; line2: string; city: string; state: string; zip: string; country: string }
@@ -94,6 +94,7 @@ function SamplesBody() {
           <div className="min-w-0 flex-1">
             <p className="font-bold text-sm" style={{ color: INK }}>Need samples sent out?</p>
             <p className="text-xs text-gray-600">Pick the products and quantities, add the mailing address, and our team will ship them. {data.shipping_note}</p>
+            {data.cap != null && data.cap > 0 && data.used != null && <p className="text-xs font-semibold mt-1" style={{ color: GREEN }}>Shipping covered this month: {money(data.remaining)} left of {money(data.cap)}</p>}
           </div>
           <button onClick={() => { setForm(true); setToast(''); if (!to.line1) fillMyAddress() }} className={btnCls} style={{ background: GREEN }} disabled={!data.approved}>+ Request samples</button>
         </div>

@@ -42,14 +42,14 @@ export default function PortalSampleSettings() {
         </div>
         <div className="p-4 grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
-            <label className="block text-xs font-semibold text-gray-600 mb-1">Shipping we cover per request (USD)</label>
+            <label className="block text-xs font-semibold text-gray-600 mb-1">Sample shipping we cover per client each month (USD)</label>
             <input value={cap} onChange={e => setCap(e.target.value)} placeholder="Not set" inputMode="decimal" className={inputCls} />
-            <p className="text-[11px] text-gray-400 mt-1">Leave blank until decided: clients are told the team will confirm shipping before it ships. Enter 0 to bill all sample shipping.</p>
+            <p className="text-[11px] text-gray-400 mt-1">Shipping cost only. It counts the ship cost entered on each Samples board card this month. Blank: clients are told the team will confirm shipping. 0: all sample shipping is billed.</p>
           </div>
           <div>
-            <label className="block text-xs font-semibold text-gray-600 mb-1">Notify these emails about new requests</label>
+            <label className="block text-xs font-semibold text-gray-600 mb-1">Tag these people on new requests</label>
             <input value={notify} onChange={e => setNotify(e.target.value)} placeholder="name@beyondgreenbiotech.com, ..." className={inputCls} />
-            <p className="text-[11px] text-gray-400 mt-1">Comma separated. Now notifying: {(d?.notify_effective || []).join(', ') || '…'}</p>
+            <p className="text-[11px] text-gray-400 mt-1">Comma separated. Now tagging: {(d?.notify_effective || []).join(', ') || '…'}</p>
           </div>
         </div>
         {d && <div className="px-4 pb-3"><p className="text-xs text-gray-500"><span className="font-semibold text-gray-600">Clients currently see:</span> {d.shipping_note}</p></div>}

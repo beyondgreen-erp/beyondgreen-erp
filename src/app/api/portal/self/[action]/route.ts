@@ -158,8 +158,10 @@ async function customerItems(customerId: string): Promise<any[]> {
 
 // ── Sourcing and samples (shared by every client portal) ──────────────────────
 // Settings live in portal_config so staff can change them in the ERP without a deploy.
-const SAMPLE_CAP_KEY = 'sample_ship_cap_usd'          // shipping we cover per sample request; empty = not decided
-const SAMPLE_NOTIFY_KEY = 'sample_notify_emails'      // who hears about new sample requests (comma separated)
+const SAMPLE_CAP_KEY = 'sample_ship_cap_usd'          // sample shipping we cover per client per calendar month; empty = not decided
+const SAMPLE_NOTIFY_KEY = 'sample_notify_emails'      // who is tagged on new portal sample requests (comma separated)
+// Tagged on every portal sample request unless staff set a different list (Rudy, Dec 12 2026).
+const DEFAULT_SAMPLE_TAGS = ['rudyp@beyondgreenbiotech.com', 'shea@beyondgreenbiotech.com', 'shipping@beyondgreenbiotech.com', 'dhanush.k@beyondgreenbiotech.com']
 async function portalSetting(key: string): Promise<string | null> {
   const { data } = await admin.from('portal_config').select('value').eq('key', key).maybeSingle()
   const v = (data as any)?.value
@@ -173,12 +175,32 @@ function capOf(v: string | null): number | null {
 async function sampleNotifyList(): Promise<string[]> {
   const v = await portalSetting(SAMPLE_NOTIFY_KEY)
   const list = String(v || '').split(',').map(s => s.trim()).filter(s => EMAIL_RE.test(s))
-  return list.length ? list : [NOTIFY]
+  return list.length ? list : DEFAULT_SAMPLE_TAGS
+}
+// The people tagged on the Samples board card, with their names from the ERP user list when known.
+async function sampleTags(): Promise<{ name: string | null; email: string }[]> {
+  const emails = await sampleNotifyList()
+  const { data } = await admin.from('user_profiles').select('email, full_name').in('email', emails.flatMap(e => [e, e.toLowerCase()]))
+  const byEmail: Record<string, string> = {}; ((data || []) as any[]).forEach(p => { if (p.email && p.full_name) byEmail[String(p.email).toLowerCase()] = p.full_name })
+  const known: Record<string, string> = { 'shipping@beyondgreenbiotech.com': 'Joel Tellez', 'shea@beyondgreenbiotech.com': 'Shea Finn', 'dhanush.k@beyondgreenbiotech.com': 'Dhanush Kenchanna', 'rudyp@beyondgreenbiotech.com': 'Rudy Patel' }
+  return emails.map(e => ({ name: byEmail[e.toLowerCase()] || known[e.toLowerCase()] || null, email: e }))
+}
+const usd = (n: number) => '$' + n.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })
+// First day of the current month in California, as an ISO timestamp.
+function monthStartIso(): string {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit' }).formatToParts(new Date())
+  const y = parts.find(p => p.type === 'year')?.value, m = parts.find(p => p.type === 'month')?.value
+  return new Date(`${y}-${m}-01T08:00:00Z`).toISOString()
+}
+// Sample shipping already spent for this customer this month (ship cost the team enters on the Samples board).
+async function sampleShipUsed(customerId: string): Promise<number> {
+  const { data } = await admin.from('sample_submissions').select('ship_cost, status').eq('customer_id', customerId).gte('created_at', monthStartIso())
+  return ((data || []) as any[]).filter(r => !/cancel|unfulfill/i.test(String(r.status || ''))).reduce((t, r) => t + num(r.ship_cost), 0)
 }
 function shippingNote(cap: number | null): string {
   if (cap == null) return 'Our team will confirm shipping with you before your samples go out.'
   if (cap === 0) return 'Shipping on samples is billed to your account. Our team will confirm the cost with you before your samples go out.'
-  return `We cover shipping on each sample request up to ${'$' + cap.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}. If shipping costs more, we will confirm the difference with you before your samples go out.`
+  return `We cover up to ${usd(cap)} a month in shipping on your sample requests. If shipping goes over that, we will confirm the difference with you before your samples go out, and it is billed to your account.`
 }
 
 // Words that identify a customer on the Purchasing board's "Customer / Project" field.
@@ -408,7 +430,8 @@ export async function GET(req: NextRequest, { params }: { params: { action: stri
         carrier: r.shipped_via, tracking: r.tracking_number, shipped_on: r.shipped_at, delivered_on: r.delivered_at, eta: r.estimated_delivery_date,
       }))
     }
-    return J({ approved, cap, shipping_note: shippingNote(cap), own, catalog: (cat || []) as any[], ship_to, contact: { name: acct.name, email: acct.email, phone: acct.phone, company }, requests })
+    const used = cap != null && acct.customer_id ? await sampleShipUsed(acct.customer_id) : null
+    return J({ approved, cap, used, remaining: cap != null && used != null ? Math.max(0, cap - used) : null, shipping_note: shippingNote(cap), own, catalog: (cat || []) as any[], ship_to, contact: { name: acct.name, email: acct.email, phone: acct.phone, company }, requests })
   }
 
   if (action === 'projects') {
@@ -855,22 +878,27 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
     if (rcpt.email && !EMAIL_RE.test(rcpt.email)) return bad('Please enter a valid recipient email, or leave it blank.')
     const address = [rcpt.name, rcpt.company, rcpt.line1, rcpt.line2, `${rcpt.city}, ${rcpt.state} ${rcpt.zip}`, rcpt.country, rcpt.phone ? `Phone: ${rcpt.phone}` : ''].filter(Boolean).join('\n')
     const cap = capOf(await portalSetting(SAMPLE_CAP_KEY))
+    const used = cap != null ? await sampleShipUsed(acct.customer_id as string) : null
+    const capLine = cap == null ? 'not set (confirm with the client)' : `${usd(cap)} a month; ${usd(used || 0)} used so far this month, ${usd(Math.max(0, cap - (used || 0)))} left`
+    const tags = await sampleTags()
     const summary = lines.map(l => `${l.quantity} x ${l.sku ? l.sku + ' ' : ''}${l.name}`).join('; ').slice(0, 500)
     const notes = str(body.notes, 1000)
     const { data: ins, error } = await admin.from('sample_submissions').insert({
       name: `${company}: ${rcpt.name}`.slice(0, 200), requesting_facility: 'bG SACA', requestor: acct.name || acct.email, customer_email: acct.email,
-      recipient_email: rcpt.email || null, customer_type: 'Client portal', product: summary, status: null, group_name: 'Pending Sample Shipments',
-      ship_to_address: address, customer_id: acct.customer_id, is_custom_request: false, tagged_people: [], attachments: [],
-      note: [`Requested in the client portal by ${acct.name || acct.email} (${acct.email}).`, `Shipping coverage at request time: ${cap == null ? 'not set (confirm with the client)' : '$' + cap + ' per request'}.`, notes].filter(Boolean).join('\n'),
+      recipient_email: rcpt.email || null, customer_type: 'Client portal', product: summary, status: 'Pending Shipment', group_name: 'Pending Sample Shipments', tagged_people: tags,
+      ship_to_address: address, customer_id: acct.customer_id, is_custom_request: false, attachments: [], created_email_sent_at: new Date().toISOString(),
+      note: [`Requested in the client portal by ${acct.name || acct.email} (${acct.email}).`, `Sample shipping coverage: ${capLine}.`, notes].filter(Boolean).join('\n'),
       created_by: `client-portal:${acct.email}`, position: Date.now(),
     }).select('id').single()
     if (error || !ins) return bad('Could not send your sample request. Please try again.', 500)
     const sid = (ins as any).id
     await admin.from('sample_submission_lines').insert(lines.map((l, i) => ({ sample_id: sid, line_number: i + 1, name: l.name, sku: l.sku, quantity: l.quantity, product_id: l.product_id, uom: l.uom })))
+    // Tagged people follow the card, so comments on it reach them like any other tagged sample.
+    await admin.from('comment_followers').upsert(tags.map(t => ({ record_type: 'sample_submission', record_id: String(sid), user_email: t.email })), { onConflict: 'record_type,record_id,user_email', ignoreDuplicates: true }).then(() => {}, () => {})
     const rows = lines.map(l => `<tr><td style="padding:4px 8px;border-bottom:1px solid #eee">${esc(l.sku || '')}</td><td style="padding:4px 8px;border-bottom:1px solid #eee">${esc(l.name)}</td><td style="padding:4px 8px;border-bottom:1px solid #eee;text-align:right">${l.quantity.toLocaleString('en-US')}${l.uom ? ' ' + esc(l.uom) : ''}</td></tr>`).join('')
     const table = `<table style="border-collapse:collapse;font-size:13px;width:100%;margin:8px 0">${rows}</table>`
     const addrHtml = `<p style="margin:6px 0 0;font-size:13px;white-space:pre-wrap">${esc(address)}</p>`
-    await notifyTeam({ to: await sampleNotifyList(), from: acct.email, subject: `Sample request from the client portal: ${company}`, message: `${company} requested samples in the client portal (${lines.length} item${lines.length === 1 ? '' : 's'}) for ${rcpt.name}.`, html: `<p style="margin:0 0 6px;font-size:16px;font-weight:700">New sample request</p><p style="margin:0 0 8px;font-size:14px"><strong>${esc(company)}</strong> · requested by ${esc(acct.name || acct.email)}</p>${table}<p style="margin:8px 0 0;font-size:13px;font-weight:700">Ship to</p>${addrHtml}${notes ? `<p style="margin:8px 0 0;font-size:13px;white-space:pre-wrap">${esc(notes)}</p>` : ''}<p style="margin:10px 0 0;font-size:12px;color:#6b7280">Shipping coverage: ${cap == null ? 'not set yet, so please confirm shipping with the client.' : '$' + esc(cap) + ' per request. Anything above is billed to the client.'}</p>`, contextPath: '/operations/samples', replyTo: acct.email })
+    await notifyTeam({ to: tags.map(t => t.email), from: acct.email, subject: `Sample request from the client portal: ${company}`, message: `${company} requested samples in the client portal (${lines.length} item${lines.length === 1 ? '' : 's'}) for ${rcpt.name}.`, html: `<p style="margin:0 0 6px;font-size:16px;font-weight:700">New sample request</p><p style="margin:0 0 8px;font-size:14px"><strong>${esc(company)}</strong> · requested by ${esc(acct.name || acct.email)}</p>${table}<p style="margin:8px 0 0;font-size:13px;font-weight:700">Ship to</p>${addrHtml}${notes ? `<p style="margin:8px 0 0;font-size:13px;white-space:pre-wrap">${esc(notes)}</p>` : ''}<p style="margin:10px 0 0;font-size:12px;color:#6b7280">Tagged: ${esc(tags.map(t => t.name || t.email).join(', '))}<br>Sample shipping coverage: ${esc(capLine)}.${cap != null ? ' Anything above is billed to the client. Please enter the ship cost on the card so the monthly total stays right.' : ''}</p>`, contextPath: '/operations/samples', replyTo: acct.email })
     await emailClient(acct.email, `We received your sample request`, `<p style="margin:0 0 10px;font-size:17px;font-weight:700">Sample request received</p><p style="margin:0 0 8px;font-size:14px;line-height:1.6">Thank you, ${esc(acct.name || company)}. We received your sample request and our team will get it packed. You will get an email with tracking once it ships.</p>${table}<p style="margin:8px 0 0;font-size:13px;font-weight:700">Shipping to</p>${addrHtml}<p style="margin:10px 0 0;font-size:13px;line-height:1.6">${esc(shippingNote(cap))}</p>${button(`${PORTAL_URL}/portal/samples`, 'Track your samples')}`)
     return J({ ok: true, id: sid })
   }
