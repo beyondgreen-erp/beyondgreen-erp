@@ -113,9 +113,9 @@ function SamplesBody() {
               <div className="mt-3 divide-y divide-[#F1F3F9] border border-[#EEF0F4] rounded-xl">
                 {lines.map(l => (
                   <div key={l.uid} className="flex items-center gap-3 px-3 py-2">
-                    <span className="flex-1 min-w-0 text-sm truncate">{l.sku ? <b>{l.sku} </b> : null}{l.name}</span>
+                    <span className="flex-1 min-w-0 text-sm truncate" title={`${l.sku ? l.sku + ' ' : ''}${l.name}`}>{l.sku ? <b>{l.sku} </b> : null}{l.name}</span>
                     <label className="text-xs text-gray-500">Qty</label>
-                    <input type="number" min={1} max={500} value={l.quantity} onChange={e => setLines(ls => ls.map(x => x.uid === l.uid ? { ...x, quantity: Math.max(1, Math.min(500, Number(e.target.value) || 1)) } : x))} className={`${inputCls} w-20 py-1.5`} />
+                    <input type="number" min={1} max={500} value={l.quantity} onChange={e => setLines(ls => ls.map(x => x.uid === l.uid ? { ...x, quantity: Math.max(1, Math.min(500, Number(e.target.value) || 1)) } : x))} className={`${inputCls} py-1.5`} style={{ width: 84, flex: 'none' }} />
                     <button onClick={() => setLines(ls => ls.filter(x => x.uid !== l.uid))} className="text-gray-400 hover:text-red-500 text-lg leading-none" aria-label="Remove">×</button>
                   </div>
                 ))}
