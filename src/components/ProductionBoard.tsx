@@ -14,6 +14,7 @@
  */
 import WoMachinePicker, { machineFitsBoard } from '@/components/WoMachinePicker'
 import WoDetailsModal from '@/components/WoDetailsModal'
+import WoHistory from '@/components/WoHistory'
 import { applyWoDetails, loadWoDetails } from '@/lib/woDetails'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -62,7 +63,7 @@ export default function ProductionBoard({ boardKey }: { boardKey: string }) {
   const today = ymd(new Date())
   const [week, setWeek] = useState(mondayOf(today))
   const weekEnd = addDays(week, 6)
-  const [tab, setTab] = useState<'production' | 'orders' | 'activity'>('production')
+  const [tab, setTab] = useState<'production' | 'orders' | 'activity' | 'history'>('production')
   const [wos, setWos] = useState<WO[]>([])
   const [prog, setProg] = useState<Prog[]>([])
   const [entries, setEntries] = useState<Entry[]>([])
@@ -278,7 +279,7 @@ export default function ProductionBoard({ boardKey }: { boardKey: string }) {
       </div>
 
       <div className="flex gap-1 bg-[#F2F4F8] rounded-xl p-1 mb-4 w-full sm:w-auto sm:inline-flex">
-        {([['production', 'Production'], ['orders', `Orders (${ordersGrouped.length})`], ['activity', 'Activity']] as const).map(([k, l]) =>
+        {([['production', 'Production'], ['orders', `Orders (${ordersGrouped.length})`], ['activity', 'Activity'], ['history', 'History']] as const).map(([k, l]) =>
           <button key={k} onClick={() => setTab(k)} data-ro-ok className={`flex-1 sm:flex-none h-10 px-5 rounded-lg text-sm font-semibold ${tab === k ? 'bg-white shadow-sm text-[#1A1D2E]' : 'text-gray-500'}`}>{l}</button>)}
       </div>
 
@@ -474,6 +475,8 @@ export default function ProductionBoard({ boardKey }: { boardKey: string }) {
             </div>)
         })}
       </div>}
+
+      {tab === 'history' && <WoHistory sb={sb} kind="pb" formType={'pb_' + cfg.key} accent={ACCENT} boardLabel={cfg.title} unit="units" />}
 
       {tab === 'activity' && <div className={card + ' overflow-x-auto'}>
         <table className="w-full text-sm min-w-[640px]">
