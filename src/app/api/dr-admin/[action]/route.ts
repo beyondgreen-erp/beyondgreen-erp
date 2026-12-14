@@ -393,7 +393,7 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
       limit_amount: Math.max(0, num(b.limit_amount, 0) as number), fee_pct: Math.max(0, num(b.fee_pct, 4) as number),
       fee_period_months: Math.min(24, Math.max(1, Math.round(num(b.fee_period_months, 3) as number))),
       advance_rate_pct: num(b.advance_rate_pct), repayment_terms: str(b.repayment_terms, 2000) || null,
-      note_to_viewer: str(b.note_to_viewer, 2000) || null, updated_at: new Date().toISOString(),
+      note_to_viewer: str(b.note_to_viewer, 2000) || null, updated_at: new Date().toISOString(), updated_by: me,
     }
     if (b.id && UUID.test(b.id)) {
       const { error } = await db().from('dr_facilities').update(row).eq('id', b.id)
@@ -414,7 +414,7 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
     if (!kind) return json({ error: 'Pick advance, repayment or fee payment.' }, 400)
     if (!/^\d{4}-\d{2}-\d{2}$/.test(String(b.entry_date || ''))) return json({ error: 'Enter the date.' }, 400)
     if (!(amount > 0)) return json({ error: 'Enter an amount above zero.' }, 400)
-    const row: any = { facility_id: b.facility_id, kind, amount: Math.round(amount * 100) / 100, entry_date: b.entry_date, memo: str(b.memo, 300) || null, reference: str(b.reference, 120) || null, updated_at: new Date().toISOString() }
+    const row: any = { facility_id: b.facility_id, kind, amount: Math.round(amount * 100) / 100, entry_date: b.entry_date, memo: str(b.memo, 300) || null, reference: str(b.reference, 120) || null, updated_at: new Date().toISOString(), updated_by: me }
     if (b.id && UUID.test(b.id)) {
       const { error } = await db().from('dr_facility_entries').update(row).eq('id', b.id)
       if (error) return json({ error: error.message }, 400)
@@ -429,7 +429,7 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
 
   if (a === 'facility-entry-remove') {
     if (!UUID.test(b.id || '')) return json({ error: 'Not found.' }, 400)
-    await db().from('dr_facility_entries').update({ is_active: false, updated_at: new Date().toISOString() }).eq('id', b.id)
+    await db().from('dr_facility_entries').update({ is_active: false, updated_at: new Date().toISOString(), updated_by: me }).eq('id', b.id)
     await audit(me, 'facility_entry_removed', { id: b.id }, req)
     return json({ ok: true })
   }
