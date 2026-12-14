@@ -2049,6 +2049,10 @@ function PendingCounts({ onChanged }: { onChanged: () => void }) {
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState('')
   const [msg, setMsg] = useState('')
+  // set when the page was opened from a "Count needs approval" alert or email
+  const [fromAlert, setFromAlert] = useState(false)
+  const [focusId, setFocusId] = useState('')
+  const [decided, setDecided] = useState<any | null>(null)
   const load = useCallback(async () => {
     const [{ data }, { data: ap }] = await Promise.all([
       sb.from('inventory_count_requests').select('*').eq('status', 'pending').order('requested_at', { ascending: false }),
@@ -2056,7 +2060,27 @@ function PendingCounts({ onChanged }: { onChanged: () => void }) {
     ])
     setRows((data as any[]) || []); setApprover(!!ap)
   }, [sb])
-  useEffect(() => { load(); try { if (new URLSearchParams(window.location.search).get('approvals')) setOpen(true) } catch { /* */ } }, [load])
+  useEffect(() => {
+    load()
+    try {
+      const qs = new URLSearchParams(window.location.search)
+      if (qs.get('approvals')) { setOpen(true); setFromAlert(true) }
+      const rid = qs.get('request') || ''
+      if (rid) setFocusId(rid)
+    } catch { /* */ }
+  }, [load])
+  // The alert can be opened after someone else already decided the count. Say so instead of showing an empty page.
+  useEffect(() => {
+    if (!focusId) return
+    sb.from('inventory_count_requests').select('*').eq('id', focusId).maybeSingle().then(({ data }) => {
+      if (data && (data as any).status !== 'pending') setDecided(data)
+    })
+  }, [sb, focusId])
+  useEffect(() => {
+    if (!focusId || !open) return
+    const el = document.getElementById('count-req-' + focusId)
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }, [focusId, open, rows])
   async function decide(id: string, approve: boolean) {
     let note: string | null = null
     if (!approve) { note = prompt('Why is this count not approved? The person who counted will see this.'); if (note === null) return }
@@ -2074,8 +2098,23 @@ function PendingCounts({ onChanged }: { onChanged: () => void }) {
     if (error) { setMsg(error.message); return }
     await load()
   }
-  if (!rows.length) return null
+  const decidedNote = decided ? (() => {
+    const who = String(decided.decided_by || '').split('@')[0] || 'someone'
+    const when = decided.decided_at ? new Date(decided.decided_at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''
+    const verb = decided.status === 'approved' ? 'approved' : decided.status === 'rejected' ? 'not approved' : 'withdrawn'
+    const tail = decided.status === 'approved' && decided.applied_qty != null ? ` On-hand was set to ${ccFmt(decided.applied_qty)} ${decided.uom || ''}.` : decided.status === 'rejected' ? ' On-hand was not changed.' : ''
+    return `The ${decided.sku} count (system ${ccFmt(decided.system_qty)} to counted ${ccFmt(decided.counted_qty)}) was already ${verb} by ${who}${when ? ' on ' + when : ''}, so there is nothing left to approve.${tail}`
+  })() : ''
+  const banner = (decidedNote || (fromAlert && !rows.length)) ? (
+    <div className="mb-4 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2.5 flex items-start justify-between gap-3">
+      <p className="text-sm text-emerald-900">{decidedNote || 'No counts are waiting for approval right now.'}</p>
+      <button onClick={() => { setDecided(null); setFromAlert(false) }} className="text-xs font-semibold text-emerald-800 shrink-0">Dismiss</button>
+    </div>
+  ) : null
+  if (!rows.length) return banner
   return (
+    <>
+    {decidedNote ? banner : null}
     <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50">
       <button onClick={() => setOpen(o => !o)} className="w-full flex items-center justify-between px-4 py-2.5 text-left">
         <span className="text-sm font-semibold text-amber-900">{rows.length} count{rows.length === 1 ? '' : 's'} waiting for approval</span>
@@ -2085,7 +2124,7 @@ function PendingCounts({ onChanged }: { onChanged: () => void }) {
         <div className="px-4 pb-3 space-y-2">
           {msg && <p className="text-xs text-red-600">{msg}</p>}
           {rows.map(r => (
-            <div key={r.id} className="bg-white rounded-lg border border-amber-200 p-3 text-xs">
+            <div key={r.id} id={'count-req-' + r.id} className={`bg-white rounded-lg border p-3 text-xs ${focusId === r.id ? 'border-amber-500 ring-2 ring-amber-300' : 'border-amber-200'}`}>
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <p><b className="text-sm">{r.sku}</b> <span className="text-gray-500">system {ccFmt(r.system_qty)} to counted {ccFmt(r.counted_qty)} {r.uom || ''}</span> <span className={Number(r.variance) < 0 ? 'text-red-700 font-semibold' : 'text-emerald-700 font-semibold'}>({Number(r.variance) > 0 ? '+' : ''}{ccFmt(r.variance)}, about ${ccFmt(Math.abs(Number(r.value_change) || 0), 0)})</span></p>
                 <p className="text-gray-400">{String(r.requested_by || '').split('@')[0]} · {new Date(r.requested_at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</p>
@@ -2103,5 +2142,6 @@ function PendingCounts({ onChanged }: { onChanged: () => void }) {
         </div>
       )}
     </div>
+    </>
   )
 }
