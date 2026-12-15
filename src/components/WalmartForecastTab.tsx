@@ -19,7 +19,7 @@ const FOLDER_PATH = ['Customer Documents', 'Walmart']
 const ACCENT = '#0071ce'
 const ITEM_ORDER: Record<string, number> = { 658819594: 1, 658820866: 2, 658819677: 3, 658820878: 4, 658819910: 5, 658819720: 6, 658819907: 7 }
 
-type Doc = { id: string; title: string; description: string | null; created_at: string; owner: string | null; file: { name: string; path: string; size: number } | null }
+type Doc = { id: string; title: string; notes: string | null; created_at: string; owner: string | null; file: { name: string; path: string; size: number } | null }
 type OrderRow = { dc: number; type: string; item: number; desc: string; date: string; qty: number }
 type SalesRow = { item: number; desc: string; dc: number; week: number; qty: number }
 type Parsed = { orders: OrderRow[]; sales: SalesRow[]; meta: any[][]; sheets: string[] }
@@ -153,7 +153,7 @@ export default function WalmartForecastTab({ sb, canEdit, userEmail }: { sb: any
     const { data: fol } = rootId ? await sb.from('document_folders').select('id').eq('name', FOLDER_PATH[1]).eq('parent_id', rootId).limit(1) : { data: [] }
     const folderId = fol?.[0]?.id
     if (!folderId) { setDocs([]); return }
-    const { data: ds, error } = await sb.from('documents').select('id,title,description,created_at,owner,is_active')
+    const { data: ds, error } = await sb.from('documents').select('id,title,notes,created_at,owner,is_active')
       .eq('folder_id', folderId).ilike('title', '%forecast%').order('created_at', { ascending: false }).limit(60)
     if (error) { setErr(error.message); setDocs([]); return }
     const live = (ds || []).filter((d: any) => d.is_active !== false)
@@ -164,7 +164,7 @@ export default function WalmartForecastTab({ sb, canEdit, userEmail }: { sb: any
     for (const f of fa || []) if (/\.xls[xm]?$/i.test(f.file_name || '') && !fileBy.has(f.record_id)) fileBy.set(f.record_id, f)
     const out: Doc[] = live.filter((d: any) => fileBy.has(d.id)).map((d: any) => {
       const f = fileBy.get(d.id)
-      return { id: d.id, title: d.title, description: d.description, created_at: d.created_at, owner: d.owner, file: { name: f.file_name, path: f.storage_path, size: f.file_size } }
+      return { id: d.id, title: d.title, notes: d.notes, created_at: d.created_at, owner: d.owner, file: { name: f.file_name, path: f.storage_path, size: f.file_size } }
     })
     setDocs(out)
     setSelId(prev => prev && out.some(d => d.id === prev) ? prev : (out[0]?.id || ''))
@@ -231,7 +231,7 @@ export default function WalmartForecastTab({ sb, canEdit, userEmail }: { sb: any
       const ids = await uploadDocuments(sb, [f], { category: 'Customer Document', folderId, userEmail, onStatus: (_i, s, e) => { if (s === 'error') failed = e || 'Upload failed' } })
       if (!ids.length) throw new Error(failed || 'Upload failed')
       const desc = `Walmart Sales and Order Forecast received ${when(upDate + 'T12:00:00')} from ${upFrom.trim() || 'Walmart / ISG'}. Reference only (units/packs). Shown on Walmart Production › Order Forecast.`
-      await sb.from('documents').update({ description: desc, effective_date: upDate, tags: 'Walmart, forecast' }).eq('id', ids[0])
+      await sb.from('documents').update({ notes: desc, effective_date: upDate, tags: 'Walmart, forecast' }).eq('id', ids[0])
       setUpMsg(''); setShowUpload(false); if (fileRef.current) fileRef.current.value = ''
       await loadDocs(); setSelId(ids[0])
     } catch (e) { setUpMsg('⚠ ' + (e as Error).message) }
@@ -259,7 +259,7 @@ export default function WalmartForecastTab({ sb, canEdit, userEmail }: { sb: any
             ) : (
               <>
                 <div className="text-base font-bold text-[#1A1D2E] mt-0.5 break-words">{sel?.title}</div>
-                {sel?.description && <div className="text-[13px] text-gray-600 mt-0.5">{sel.description}</div>}
+                {sel?.notes && <div className="text-[13px] text-gray-600 mt-0.5">{sel.notes}</div>}
                 <div className="text-[12px] text-gray-500 mt-1">
                   Filed {sel ? when(sel.created_at) : ''}{metaLine ? ` · ${metaLine}` : ''}{parsed ? ` · sheets: ${parsed.sheets.join(', ')}` : ''}
                 </div>
