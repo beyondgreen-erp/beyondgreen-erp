@@ -27,6 +27,7 @@ import WalmartWoSummary from '@/components/WalmartWoSummary'
 import WoHistory from '@/components/WoHistory'
 import WalmartWeekCharts from '@/components/WalmartWeekCharts'
 import WalmartCommitments from '@/components/WalmartCommitments'
+import WalmartForecastTab from '@/components/WalmartForecastTab'
 
 const BOARD = '/production/walmart'
 const SKUS = [
@@ -180,7 +181,7 @@ export default function WalmartProductionPage() {
   const [flash, setFlash] = useState('')
   const [justLogged, setJustLogged] = useState<{ ids: string[]; label: string; at: number } | null>(null)
   const [undoing, setUndoing] = useState(false)
-  const [tab, setTab] = useState<'production' | 'build' | 'activity' | 'history'>('production')
+  const [tab, setTab] = useState<'production' | 'build' | 'activity' | 'history' | 'forecast'>('production')
   const [safety, setSafety] = useState<WO[]>([])
   const [safetyProg, setSafetyProg] = useState<Prog[]>([])
   const [releases, setReleases] = useState<Release[]>([])
@@ -408,15 +409,15 @@ export default function WalmartProductionPage() {
         </div>
       )}
 
-      <div className="flex gap-1 p-1 mb-4 rounded-xl bg-[#EEF0F4] w-full sm:w-auto sm:inline-flex">
-        {([['production', 'Production'], ['build', 'Build team'], ['activity', 'Activity log'], ['history', 'History']] as const).map(([k, l]) => {
+      <div className="flex gap-1 p-1 mb-4 rounded-xl bg-[#EEF0F4] w-full sm:w-auto sm:inline-flex overflow-x-auto">
+        {([['production', 'Production'], ['build', 'Build team'], ['activity', 'Activity log'], ['history', 'History'], ['forecast', 'Order Forecast']] as const).map(([k, l]) => {
           const n = k === 'build' ? releases.filter(r => r.status === 'Released').length : 0
-          return <button key={k} onClick={() => setTab(k)} data-ro-ok className={`flex-1 sm:flex-none h-10 px-5 rounded-lg text-sm font-semibold ${tab === k ? 'bg-white shadow-sm text-[#1A1D2E]' : 'text-gray-500'}`}>{l}{n ? <span className="ml-1.5 text-[11px] text-white rounded-full px-1.5 py-0.5" style={{ background: '#e2445c' }}>{n}</span> : null}</button>
+          return <button key={k} onClick={() => setTab(k)} data-ro-ok className={`flex-1 sm:flex-none whitespace-nowrap h-10 px-3 sm:px-5 rounded-lg text-sm font-semibold ${tab === k ? 'bg-white shadow-sm text-[#1A1D2E]' : 'text-gray-500'}`}>{l}{n ? <span className="ml-1.5 text-[11px] text-white rounded-full px-1.5 py-0.5" style={{ background: '#e2445c' }}>{n}</span> : null}</button>
         })}
       </div>
 
       {tab === 'build' && flash && <div className={`mb-3 rounded-xl border text-sm px-4 py-3 font-medium ${flash.startsWith('⚠') ? 'bg-amber-50 border-amber-300 text-amber-900' : 'bg-emerald-50 border-emerald-200 text-emerald-800'}`}>{flash}</div>}
-      {tab === 'history' ? <WoHistory sb={sb} kind="walmart" formType="walmart_weekly" accent={ACCENT} boardLabel="Walmart Production" unit="SRPs" /> : tab === 'activity' ? <WalmartActivityLog sb={sb} woId={wo?.id || null} weekLabel={wo ? `${wo.wo_code || 'this week'} (${week} – ${weekEnd})` : undefined} /> : tab === 'build' ? <BuildTeam sb={sb} releases={releases} canEdit={canEdit} onDone={(m) => { setFlash(m); reload() }} /> : <>
+      {tab === 'forecast' ? <WalmartForecastTab sb={sb} canEdit={canEdit} userEmail={me} /> : tab === 'history' ? <WoHistory sb={sb} kind="walmart" formType="walmart_weekly" accent={ACCENT} boardLabel="Walmart Production" unit="SRPs" /> : tab === 'activity' ? <WalmartActivityLog sb={sb} woId={wo?.id || null} weekLabel={wo ? `${wo.wo_code || 'this week'} (${week} – ${weekEnd})` : undefined} /> : tab === 'build' ? <BuildTeam sb={sb} releases={releases} canEdit={canEdit} onDone={(m) => { setFlash(m); reload() }} /> : <>
       <div className="mb-4 rounded-lg bg-[#10B981]/10 border border-[#10B981]/25 text-[12px] text-[#0f7a5a] px-3 py-2">🔗 Ultron — each entry adds the finished SRPs to inventory, takes out every packaging part and cutlery piece used, posts to the Inventory Ledger, and updates this week&apos;s Walmart work order.</div>
 
       {flash && <div className={`mb-3 rounded-xl border text-sm px-4 py-3 font-medium ${flash.startsWith('⚠') ? 'bg-amber-50 border-amber-300 text-amber-900' : 'bg-emerald-50 border-emerald-200 text-emerald-800'}`}>{flash}</div>}
