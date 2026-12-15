@@ -627,13 +627,27 @@ async function websiteForm(req: NextRequest, body: any): Promise<NextResponse> {
       const { data } = await admin.from('website_inquiries').select('id, page, message, details, status, created_at').eq('kind', 'site-review').order('created_at', { ascending: true }).limit(500)
       return out({ ok: true, notes: data || [] })
     }
+    // Photo upload from the review panel: one downscaled image per call, stored in the public erp-images bucket.
+    if (body.upload) {
+      const m = /^data:(image\/(jpeg|png|webp|gif));base64,(.+)$/.exec(String(body.upload || ''))
+      if (!m) return out({ error: 'Please pick a JPG, PNG, WebP or GIF photo.' }, 400)
+      const buf = Buffer.from(m[3], 'base64')
+      if (buf.length > 4_000_000) return out({ error: 'That photo is too large. Please try a smaller one.' }, 413)
+      const ext = m[2] === 'jpeg' ? 'jpg' : m[2]
+      const base = str(body.filename, 80).replace(/\.[a-z0-9]+$/i, '').replace(/[^a-zA-Z0-9_-]+/g, '-').slice(0, 40) || 'photo'
+      const path = `site-review/${new Date().toISOString().slice(0, 10)}/${Date.now()}-${Math.random().toString(36).slice(2, 7)}-${base}.${ext}`
+      const { error: upErr } = await admin.storage.from('erp-images').upload(path, buf, { contentType: m[1], upsert: false })
+      if (upErr) return out({ error: 'Upload failed. Please try again.' }, 500)
+      const { data: pub } = admin.storage.from('erp-images').getPublicUrl(path)
+      return out({ ok: true, url: pub.publicUrl })
+    }
     const message = str(body.message, 5000)
     if (!message && !(Array.isArray(body.changes) && body.changes.length)) return out({ error: 'Add a change first.' }, 400)
     const details: Record<string, string> = {}
     for (const k of ['element', 'status', 'viewport', 'batch', 'tag']) if (str(body[k])) details[k] = str(body[k], 600)
     // A page submission sends several changes at once; each change is its own row (status Submitted) so it can be tracked to Done.
     const items: any[] = Array.isArray(body.changes) ? body.changes.slice(0, 40) : [{ message, element: body.element, tag: body.tag }]
-    const rows = items.map((c: any) => ({ kind: 'site-review', topic: 'Site review', name: str(body.name, 120) || 'Rudy Patel', email: 'rudyp@beyondgreenbiotech.com', message: str(c.message, 5000) || message, details: { ...details, element: str(c.element, 600), tag: str(c.tag, 80) }, page: str(body.page, 200) || null, status: str(body.status, 20) === 'approved' ? 'Approved' : 'Submitted' }))
+    const rows = items.map((c: any) => ({ kind: 'site-review', topic: 'Site review', name: str(body.name, 120) || 'Rudy Patel', email: 'rudyp@beyondgreenbiotech.com', message: str(c.message, 5000) || message, details: { ...details, element: str(c.element, 600), tag: str(c.tag, 80), ...(Array.isArray(c.photos) && c.photos.length ? { photos: c.photos.map((u: any) => str(u, 400)).filter((u: string) => /^https:\/\/[a-z0-9]+\.supabase\.co\/storage\/v1\/object\/public\/erp-images\/site-review\//.test(u)).slice(0, 10) } : {}) }, page: str(body.page, 200) || null, status: str(body.status, 20) === 'approved' ? 'Approved' : 'Submitted' }))
     await admin.from('website_inquiries').insert(rows)
     return out({ ok: true })
   }
