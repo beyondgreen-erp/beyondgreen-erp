@@ -84,6 +84,7 @@ export function buildEmailHtml(R: Results, S: Settings, I: WeeklyInputs): string
     const big = SKUS.filter(k => t.forecast![k] > 0).map(k => ({ k, d: Math.abs(t.sku[k] / t.forecast![k] - 1), u: t.sku[k] })).sort((a, b) => b.u - a.u).slice(0, 2)
     if (big.length) shipLine += `. ${big.map(x => `${SKU_NAME[x.k]} came in at ${n(x.u)} against ${n(t.forecast![x.k])}`).join(' and ')}`
   }
+  if (t.extra) shipLine += `. The ${t.extra.dates.map(md).join(' and ')} manual order${t.extra.dates.length > 1 ? 's' : ''} in the same week added ${t.extra.pos} PO${t.extra.pos === 1 ? '' : 's'} and ${n(t.extra.units)} units`
   B.push(p(shipLine + '.'))
   B.push(table(['Load', 'Purchase orders', 'Units', 'Pallets', 'Pickup', 'MABD range', 'Status'], [
     ...R.loads.map(l => [esc(l.load), String(l.pos), n(l.units), l.pallets ? String(l.pallets) : '', l.pickup ? md(l.pickup) : (l.status === 'Pending rerouting' ? 'Pending' : 'Not scheduled'), l.mabdMin ? (l.mabdMin === l.mabdMax ? md(l.mabdMin) : `${md(l.mabdMin)} to ${md(l.mabdMax)}`) : '', `WK ${wkn(l.wk)}, ${l.status.toLowerCase()}`]),

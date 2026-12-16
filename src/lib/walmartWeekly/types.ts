@@ -86,7 +86,7 @@ export interface Results {
   ytd: { ordered: number; shipped: number; posShipped: number; posOpen: number; fullWeeks: number }
   loads: { load: string; pos: number; units: number; pallets: number | null; pickup: string | null; mabdMin: string | null; mabdMax: string | null; wk: number; status: string }[]
   pushbacks: { wk: number; orderDate: string; pos: number; units: number; what: string; picked: string; mabd: string; late: boolean }[]
-  thisOrder: { pos: number; units: number; sku: BySku; forecast: BySku | null; forecastTotal: number }
+  thisOrder: { pos: number; units: number; sku: BySku; forecast: BySku | null; forecastTotal: number; extra?: { pos: number; units: number; dates: string[] } | null }
   prodDays: ProdDay[]
   prodWeeks: { wk: number; span: string; dates: string; srp: number; days: number; units: number; ordered: number | null }[]
   prodWindow: { from: string; to: string; units: BySku; total: number }

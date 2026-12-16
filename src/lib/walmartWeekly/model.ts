@@ -49,8 +49,8 @@ export function compute(m: ModelInput): Results {
   const open = pos.filter(p => !p.shipped && inScope(p))
   const loadMap = new Map<string, Results['loads'][number]>()
   for (const p of open.sort((a, b) => (a.pickupDate || '9').localeCompare(b.pickupDate || '9') || a.po.localeCompare(b.po))) {
-    const key = p.load || `Not assigned|${p.wkOrdered}`
-    const g = loadMap.get(key) || { load: p.load || 'Not assigned', pos: 0, units: 0, pallets: 0 as number | null, pickup: p.pickupDate, mabdMin: p.mabd, mabdMax: p.mabd, wk: p.wkOrdered, status: '' }
+    const key = p.load || `Not assigned|${p.orderDate}`
+    const g = loadMap.get(key) || { load: p.load || `Not assigned, ${md(p.orderDate)} order`, pos: 0, units: 0, pallets: 0 as number | null, pickup: p.pickupDate, mabdMin: p.mabd, mabdMax: p.mabd, wk: p.wkOrdered, status: '' }
     g.pos++; g.units += p.units
     g.pallets = (g.pallets ?? 0) + (p.pallets ?? 0)
     if (p.mabd) { g.mabdMin = !g.mabdMin || p.mabd < g.mabdMin ? p.mabd : g.mabdMin; g.mabdMax = !g.mabdMax || p.mabd > g.mabdMax ? p.mabd : g.mabdMax }
@@ -77,12 +77,15 @@ export function compute(m: ModelInput): Results {
   const pushbacks = Array.from(pbMap.values()).sort((a, b) => a.wk - b.wk).map(g => { const u = g.mabd ? g.mabd.split('|') : []; return { ...g, mabd: u.length > 1 ? `${md(u[0])} to ${md(u[u.length - 1])}` : (u[0] ? md(u[0]) : '') } })
 
   // ---- this week's order vs forecast ----
-  const thisPos = pos.filter(p => p.wkOrdered === orderWeek)
+  // The Thursday order itself; other POs placed in the same WM week (manual orders) are reported alongside it.
+  const thisPos = pos.filter(p => p.orderDate === orderDate)
   const thisSku = zeroBySku(); for (const p of thisPos) for (const k of SKUS) thisSku[k] += p.srp[k] * 6
+  const extraPos = pos.filter(p => p.wkOrdered === orderWeek && p.orderDate !== orderDate)
+  const extra = extraPos.length ? { pos: extraPos.length, units: sum(extraPos.map(p => p.units)), dates: Array.from(new Set(extraPos.map(p => p.orderDate))).sort() } : null
   const fcByDate = new Map<string, BySku>()
   if (m.forecast) for (const r of m.forecast.rows) { const b = fcByDate.get(r.order_date) || zeroBySku(); b[r.sku] += r.qty; fcByDate.set(r.order_date, b) }
   const fcThis = fcByDate.get(orderDate) || null
-  const thisOrder = { pos: thisPos.length, units: sumBy(thisSku), sku: thisSku, forecast: fcThis, forecastTotal: fcThis ? sumBy(fcThis) : 0 }
+  const thisOrder = { pos: thisPos.length, units: sumBy(thisSku), sku: thisSku, forecast: fcThis, forecastTotal: fcThis ? sumBy(fcThis) : 0, extra }
 
   // ---- production ----
   const dayMap = new Map<string, ProdDay>()
