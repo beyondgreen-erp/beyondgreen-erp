@@ -64,7 +64,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
     // Public, non-sensitive data: open CORS so the CDN can cache one copy for every origin.
     const st = await getSettings()
     const prices = { single: Number(st.price_single), pack: Number(st.price_pack), pro_month: Number(st.price_pro_month), pro_year: Number(st.price_pro_year), credit_months: Number(st.print_credit_months) }
-    const res = NextResponse.json({ ...(await listTemplates()), prices, checkout: !!st.checkout_enabled && shopOn() }, { headers: { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 's-maxage=60, stale-while-revalidate=600' } })
+    const res = NextResponse.json({ ...(await listTemplates()), prices, checkout: !!st.checkout_enabled && shopOn(), editable_free: !!st.editable_free }, { headers: { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 's-maxage=60, stale-while-revalidate=600' } })
     return res
   }
   if (action === 'settings') {
@@ -151,10 +151,11 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     const who = await staffEmail(); if (!who) return NextResponse.json({ error: 'Staff only' }, { status: 403 })
     const b = await req.json().catch(() => ({}))
     if (action === 'admin-settings') {
-      const allowed = ['price_single', 'price_pack', 'price_pro_month', 'price_pro_year', 'print_credit_months', 'checkout_enabled']
+      const allowed = ['price_single', 'price_pack', 'price_pro_month', 'price_pro_year', 'print_credit_months', 'checkout_enabled', 'editable_free']
       for (const k of allowed) if (b[k] !== undefined) {
-        const v = k === 'checkout_enabled' ? !!b[k] : Number(b[k])
-        if (k !== 'checkout_enabled' && !(Number.isFinite(v as number) && (v as number) >= 0)) return NextResponse.json({ error: `Bad value for ${k}` }, { status: 400 })
+        const isBool = k === 'checkout_enabled' || k === 'editable_free'
+        const v = isBool ? !!b[k] : Number(b[k])
+        if (!isBool && !(Number.isFinite(v as number) && (v as number) >= 0)) return NextResponse.json({ error: `Bad value for ${k}` }, { status: 400 })
         await admin.from('site_template_settings').upsert({ key: k, value: v, updated_at: new Date().toISOString(), updated_by: who })
       }
       return NextResponse.json({ ok: true, settings: await getSettings() })
@@ -354,6 +355,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
 
   if (action === 'checkout') {
     const st = await getSettings()
+    if (st.editable_free) return out(req, { error: 'Editable files are free now. Sign in and choose Download editable PDF.', code: 'free' }, 409)
     if (!st.checkout_enabled || !shopOn()) return out(req, { error: 'Editable files go on sale very soon. Call (866) 364-9466 and we can help today.', code: 'soon' }, 503)
     if (!m.profile_complete) return out(req, { error: 'Please finish your profile first.', code: 'profile' }, 403)
     const kind = ['single', 'pack', 'pro_month', 'pro_year'].includes(b.kind) ? b.kind : ''

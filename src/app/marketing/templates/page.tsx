@@ -144,6 +144,7 @@ export default function TemplateLibraryAdmin() {
             <label key={k} className="text-xs text-gray-500">{l}<input type="number" step="0.01" min="0" value={settings[k] ?? ''} onChange={e => setSettings({ ...settings, [k]: e.target.value })} className={inp} /></label>
           ))}
           <label className="text-xs text-gray-500 flex items-center gap-2 mt-5"><input type="checkbox" checked={!!settings.checkout_enabled} onChange={e => setSettings({ ...settings, checkout_enabled: e.target.checked })} /> Selling turned on</label>
+          <label className="text-xs text-gray-500 flex items-center gap-2 mt-5"><input type="checkbox" checked={!!settings.editable_free} onChange={e => setSettings({ ...settings, editable_free: e.target.checked })} /> Editable files free for signed-in members</label>
           <p className="sm:col-span-2 text-xs text-gray-400">Pro monthly and yearly prices must also match the subscription plan in the Shopify Subscriptions app.</p>
           <button onClick={saveSettings} disabled={busy} className="sm:col-span-2 text-sm px-4 py-2 rounded-lg bg-[#1b8a3a] text-white font-semibold disabled:opacity-50">{busy ? 'Saving…' : 'Save prices'}</button>
         </div>
