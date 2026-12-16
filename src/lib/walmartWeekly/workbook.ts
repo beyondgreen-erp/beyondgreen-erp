@@ -5,6 +5,7 @@
 import * as XLSX from 'xlsx'
 import { Results, SKUS, SKU_DESC, SKU_NAME, Settings, WM_ITEM } from './types'
 import { longDate, md, mdy } from './weeks'
+import { styleWorkbook } from './workbookStyle'
 
 type Row = any[]
 const wkLbl = (abs: number) => abs > 52 ? `FY27 WK ${abs - 52}` : `WK ${abs}`
@@ -23,14 +24,14 @@ function sheet(rows: Row[], widths: number[]) {
   return ws
 }
 
-export function buildWorkbook(R: Results, S: Settings): Buffer {
+export async function buildWorkbook(R: Results, S: Settings): Promise<Buffer> {
   const wb = XLSX.utils.book_new()
   const ow = R.orderWeek > 52 ? R.orderWeek - 52 : R.orderWeek
 
   // ---- Dashboard ----
   const d: Row[] = [
     ['beyondGREEN, Walmart Weekly Report'],
-    [`Report date ${longDate(R.reportDate)}  |  Current Walmart week: WK ${R.wmWeek} (${R.weekSpan})  |  All quantities in units unless marked SRP  |  Prepared by Rudy Patel`],
+    [`Report date ${longDate(R.reportDate)}  |  Current Walmart week: WK ${R.wmWeek} (${R.weekSpan})  |  All quantities in units (packs)  |  Prepared by Rudy Patel`],
     [],
     [`Shipping this week: WM WK ${ow} orders, placed ${md(R.orderDate)}${R.loads.some(l => l.wk < R.orderWeek) ? ', plus open POs from earlier weeks' : ''}`],
     ['Load #', 'Purchase orders', 'Units', 'Pallets', 'Scheduled pickup', 'MABD range', 'Status'],
@@ -48,9 +49,9 @@ export function buildWorkbook(R: Results, S: Settings): Buffer {
   const pw = R.position.weeks, pwl = pw.length > 1 ? `WK ${wkLbl(pw[0]).replace('WK ', '')} to ${wkLbl(pw[pw.length - 1])}` : `WK ${ow}`
   d.push([`Safety stock: position after the ${pwl} orders ship`], ['', `Opening (after WK ${R.position.priorOrderWeek > 52 ? R.position.priorOrderWeek - 52 : R.position.priorOrderWeek})`, `+ Production ${md(R.prodWindow.from)} to ${md(R.prodWindow.to)}`, `- Shipping ${pwl} POs`, `Position after ${pwl}`, `3-week req. (${S.stores.base} stores)`, 'Weeks of supply', '3-week req. after increases', 'Build to target'],
     ['All 7 items', R.position.openingTotal, R.position.productionTotal, R.position.shippingTotal, R.position.closingTotal, Math.round(R.reqTotals.req3), R.reqTotals.weeksSupply ?? '', Math.round(R.reqTotals.req3After), Math.round(R.reqTotals.build)],
-    [`Same position in SRP: opening ${Math.round(R.position.openingTotal / 6).toLocaleString()}, produced ${Math.round(R.position.productionTotal / 6).toLocaleString()}, shipping ${Math.round(R.position.shippingTotal / 6).toLocaleString()}, position ${Math.round(R.position.closingTotal / 6).toLocaleString()}.`], [])
-  d.push(['Production (ERP Walmart production board)'], ['WM WK', 'Week', 'Dates logged', 'SRP produced', 'SRP per day', 'Units produced', 'Units ordered', 'Produced vs ordered'])
-  for (const w of R.prodWeeks) d.push([w.wk > 52 ? w.wk - 52 : w.wk, w.span, w.dates, w.srp, w.days ? Math.round(w.srp / w.days) : 0, w.units, w.ordered ?? 'order not placed yet', w.ordered !== null ? w.units - w.ordered : 'partial week'])
+    [])
+  d.push(['Production (ERP Walmart production board)'], ['WM WK', 'Week', 'Dates logged', 'Units produced', 'Units per day', 'Units ordered', 'Produced vs ordered'])
+  for (const w of R.prodWeeks) d.push([w.wk > 52 ? w.wk - 52 : w.wk, w.span, w.dates, w.units, w.days ? Math.round(w.units / w.days) : 0, w.ordered ?? 'order not placed yet', w.ordered !== null ? w.units - w.ordered : 'partial week'])
   d.push([])
   const comp = R.requirement.filter(r => r.storesAfter !== r.storesNow)
   if (comp.length) {
@@ -61,7 +62,7 @@ export function buildWorkbook(R: Results, S: Settings): Buffer {
   XLSX.utils.book_append_sheet(wb, sheet(d, [26, 16, 16, 14, 18, 18, 46, 18, 14]), 'Dashboard')
 
   // ---- Weekly Orders ----
-  const wo: Row[] = [[`Walmart Weekly Orders, ${R.reportDate.slice(0, 4)}`], ['Units ordered by item, by Walmart week (Sunday to Saturday). Source: ERP Walmart board plus the WM Ordered vs Ship history. 1 SRP = 6 units.'], [],
+  const wo: Row[] = [[`Walmart Weekly Orders, ${R.reportDate.slice(0, 4)}`], ['Units ordered by item, by Walmart week (Sunday to Saturday). Source: ERP Walmart board plus the WM Ordered vs Ship history.'], [],
     ['WM WK', 'Order date', 'POs', ...SKUS.map(k => SKU_NAME[k]), 'Units ordered', 'Units shipped', 'Fill %', 'Modular reset', 'Status']]
   for (const w of R.weeks) wo.push([w.wk > 52 ? w.wk - 52 : w.wk, dateCell(w.orderDate), w.pos, ...SKUS.map(k => w.sku[k]), w.units, w.shipped, w.units ? w.shipped / w.units : '', w.reset ? 'YES' : '', w.status])
   wo.push(['TOTAL', '', R.weeks.reduce((a, w) => a + w.pos, 0), ...SKUS.map(k => R.weeks.reduce((a, w) => a + w.sku[k], 0)), R.ytd.ordered, R.ytd.shipped, R.ytd.ordered ? R.ytd.shipped / R.ytd.ordered : ''])
@@ -70,10 +71,10 @@ export function buildWorkbook(R: Results, S: Settings): Buffer {
   XLSX.utils.book_append_sheet(wb, wos, 'Weekly Orders')
 
   // ---- Safety Stock ----
-  const ss: Row[] = [[`Safety Stock Position, WM WK ${R.wmWeek}`], ['All figures in units. The floor reports SRP; 1 SRP = 6 units. The position rolls forward from the prior report: opening position + production (ERP board) less the full order for the week.'], [],
-    ['1.  Position walk'], ['SKU', 'WM item #', 'Description', `Opening (after WK ${R.position.priorOrderWeek > 52 ? R.position.priorOrderWeek - 52 : R.position.priorOrderWeek} POs)`, `+ Production ${md(R.prodWindow.from)} to ${md(R.prodWindow.to)}`, `- Shipping ${pwl} POs`, `Position after ${pwl} ships`, 'Position in SRP', 'Opening SRP', 'Production SRP', 'Shipping SRP']]
-  for (const k of SKUS) ss.push([k, WM_ITEM[k], SKU_DESC[k], R.position.opening[k], R.position.production[k], R.position.shipping[k], R.position.closing[k], Math.round(R.position.closing[k] / 6), Math.round(R.position.opening[k] / 6), Math.round(R.position.production[k] / 6), Math.round(R.position.shipping[k] / 6)])
-  ss.push(['TOTAL', '', 'All 7 Walmart items', R.position.openingTotal, R.position.productionTotal, R.position.shippingTotal, R.position.closingTotal, Math.round(R.position.closingTotal / 6), Math.round(R.position.openingTotal / 6), Math.round(R.position.productionTotal / 6), Math.round(R.position.shippingTotal / 6)], [])
+  const ss: Row[] = [[`Safety Stock Position, WM WK ${R.wmWeek}`], ['All figures in units (packs). The position rolls forward from the prior report: opening position + production (ERP board) less the full order for the week.'], [],
+    ['1.  Position walk'], ['SKU', 'WM item #', 'Description', `Opening (after WK ${R.position.priorOrderWeek > 52 ? R.position.priorOrderWeek - 52 : R.position.priorOrderWeek} POs)`, `+ Production ${md(R.prodWindow.from)} to ${md(R.prodWindow.to)}`, `- Shipping ${pwl} POs`, `Position after ${pwl} ships`]]
+  for (const k of SKUS) ss.push([k, WM_ITEM[k], SKU_DESC[k], R.position.opening[k], R.position.production[k], R.position.shipping[k], R.position.closing[k]])
+  ss.push(['TOTAL', '', 'All 7 Walmart items', R.position.openingTotal, R.position.productionTotal, R.position.shippingTotal, R.position.closingTotal], [])
   ss.push(['2.  Requirement and coverage', '', '', `USW x store count x 1.20 buffer x 3 weeks. Supply plan columns use ${R.forecast.batchName || 'the current forecast'}, 8 order weeks from ${R.forecast.window[0] ? md(R.forecast.window[0]) : ''} (manual orders excluded).`], [],
     ['Store count', S.stores.base, 'Comp 48CT stores', S.stores.comp48, 'Comp 24CT stores', S.stores.comp24], [],
     ['SKU', 'Description', 'USW', 'Store count', 'Average units per week', '+20% buffer', '3-week req.', '% split', `Position after WK ${ow}`, 'Position vs 3-week req.', 'Weeks of supply', 'Coverage', 'Supply plan avg / week', '3-week req. at supply plan', 'Store count after increase', '3-week req. after increase', 'Build to that target'])
@@ -86,30 +87,29 @@ export function buildWorkbook(R: Results, S: Settings): Buffer {
   // ---- Forecast ----
   const fc: Row[] = [[`Walmart Order Forecast${R.forecast.runDate ? ', ' + md(R.forecast.runDate) + ' run' : ''}${Object.keys(R.forecast.planTotal).length ? ', with the comp-store supply plan on ' + Object.keys(R.forecast.planTotal).map(k => SKU_NAME[k as keyof typeof SKU_NAME]).join(' and ') : ''}`],
     ['Units by item, by order date. Green rows carry the comp-store supply plan on the items listed; a row covering two weeks holds both weeks. Manual orders are listed separately.'], [],
-    ['Order date', 'WM WK', ...SKUS.map(k => SKU_NAME[k]), 'Total units', 'Total SRP', 'Plan row', ...Object.keys(R.forecast.planTotal).map(k => `${SKU_NAME[k as keyof typeof SKU_NAME]} per forecast`)]]
-  for (const r of R.forecast.rows) fc.push([dateCell(r.date), r.label, ...SKUS.map(k => r.sku[k] || null), SKUS.reduce((a, k) => a + r.sku[k], 0), Math.round(SKUS.reduce((a, k) => a + r.sku[k], 0) / 6), r.plan ? 'plan' : '', ...Object.keys(R.forecast.planTotal).map(k => r.orig ? r.orig[k as keyof typeof r.orig] : null)])
-  for (const [date, o] of Object.entries(R.forecast.manual)) fc.push([dateCell(date), 'manual order', ...SKUS.map(k => Number(o[k]) || null), SKUS.reduce((a, k) => a + (Number(o[k]) || 0), 0), Math.round(SKUS.reduce((a, k) => a + (Number(o[k]) || 0), 0) / 6), 'manual'])
-  fc.push(['TOTAL', '', ...SKUS.map(k => R.forecast.rows.reduce((a, r) => a + r.sku[k], 0) + Object.values(R.forecast.manual).reduce((a, o) => a + (Number(o[k]) || 0), 0)), R.forecast.totalUnits, Math.round(R.forecast.totalUnits / 6)])
-  XLSX.utils.book_append_sheet(wb, sheet(fc, [12, 14, 11, 11, 11, 11, 11, 11, 11, 12, 10, 9, 14, 14]), 'Forecast')
+    ['Order date', 'WM WK', ...SKUS.map(k => SKU_NAME[k]), 'Total units', 'Plan row', ...Object.keys(R.forecast.planTotal).map(k => `${SKU_NAME[k as keyof typeof SKU_NAME]} per forecast`)]]
+  for (const r of R.forecast.rows) fc.push([dateCell(r.date), r.label, ...SKUS.map(k => r.sku[k] || null), SKUS.reduce((a, k) => a + r.sku[k], 0), r.plan ? 'plan' : '', ...Object.keys(R.forecast.planTotal).map(k => r.orig ? r.orig[k as keyof typeof r.orig] : null)])
+  for (const [date, o] of Object.entries(R.forecast.manual)) fc.push([dateCell(date), 'manual order', ...SKUS.map(k => Number(o[k]) || null), SKUS.reduce((a, k) => a + (Number(o[k]) || 0), 0), 'manual'])
+  fc.push(['TOTAL', '', ...SKUS.map(k => R.forecast.rows.reduce((a, r) => a + r.sku[k], 0) + Object.values(R.forecast.manual).reduce((a, o) => a + (Number(o[k]) || 0), 0)), R.forecast.totalUnits])
+  XLSX.utils.book_append_sheet(wb, sheet(fc, [12, 14, 11, 11, 11, 11, 11, 11, 11, 12, 9, 14, 14]), 'Forecast')
 
   // ---- Production ----
-  const pr: Row[] = [[`Production, ${R.prodDays.length ? md(R.prodDays[0].date) + ' to ' + md(R.prodDays[R.prodDays.length - 1].date) : ''}`], ['Daily output from the Walmart production board in the ERP, in SRP. Units = SRP x 6. Walmart weeks run Sunday to Saturday.'], [],
-    ['Date', 'Day', 'WM WK', ...SKUS.map(k => SKU_NAME[k]), 'SRP total', 'Units']]
-  for (const p of R.prodDays) pr.push([dateCell(p.date), new Date(p.date + 'T00:00:00Z').toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' }), p.wk > 52 ? p.wk - 52 : p.wk, ...SKUS.map(k => p.srp[k] || null), p.tot, p.tot * 6])
-  pr.push(['TOTAL', '', '', ...SKUS.map(k => R.prodDays.reduce((a, p) => a + p.srp[k], 0)), R.prodDays.reduce((a, p) => a + p.tot, 0), R.prodDays.reduce((a, p) => a + p.tot, 0) * 6], [], ['Weekly summary'], ['WM WK', 'Week (Sun to Sat)', 'Dates logged', 'SRP produced', 'SRP per day', 'Units produced', 'Units ordered', 'Produced vs ordered'])
-  for (const w of R.prodWeeks) pr.push([w.wk > 52 ? w.wk - 52 : w.wk, w.span, w.dates, w.srp, w.days ? Math.round(w.srp / w.days) : 0, w.units, w.ordered ?? 'order not placed yet', w.ordered !== null ? w.units - w.ordered : 'partial week'])
+  const pr: Row[] = [[`Production, ${R.prodDays.length ? md(R.prodDays[0].date) + ' to ' + md(R.prodDays[R.prodDays.length - 1].date) : ''}`], ['Daily output from the Walmart production board in the ERP, in units (packs). Walmart weeks run Sunday to Saturday.'], [],
+    ['Date', 'Day', 'WM WK', ...SKUS.map(k => SKU_NAME[k]), 'Units']]
+  for (const p of R.prodDays) pr.push([dateCell(p.date), new Date(p.date + 'T00:00:00Z').toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' }), p.wk > 52 ? p.wk - 52 : p.wk, ...SKUS.map(k => p.srp[k] ? p.srp[k] * 6 : null), p.tot * 6])
+  pr.push(['TOTAL', '', '', ...SKUS.map(k => R.prodDays.reduce((a, p) => a + p.srp[k], 0) * 6), R.prodDays.reduce((a, p) => a + p.tot, 0) * 6], [], ['Weekly summary'], ['WM WK', 'Week (Sun to Sat)', 'Dates logged', 'Units produced', 'Units per day', 'Units ordered', 'Produced vs ordered'])
+  for (const w of R.prodWeeks) pr.push([w.wk > 52 ? w.wk - 52 : w.wk, w.span, w.dates, w.units, w.days ? Math.round(w.units / w.days) : 0, w.ordered ?? 'order not placed yet', w.ordered !== null ? w.units - w.ordered : 'partial week'])
   XLSX.utils.book_append_sheet(wb, sheet(pr, [12, 6, 8, 10, 10, 10, 10, 10, 10, 10, 10, 10]), 'Production')
 
   // ---- Order vs Ship ----
-  const ov: Row[] = [[`Order vs Ship, WM WK ${Math.max(1, ow - 4)} to WK ${ow} purchase orders`], ['One row per purchase order. Item columns are SRP; units = SRP x 6. Rows dated after the report date are scheduled pickups, not shipments.'], [],
-    ['Fill status', 'PO #', 'Order date', 'MABD', 'Ship / pickup', 'WK ord', 'Load #', 'Pallets', 'Comment', ...SKUS.map(k => SKU_NAME[k]), 'SRP ordered', 'SRP shipped', 'Units ordered', 'Units shipped', 'Fill %']]
+  const ov: Row[] = [[`Order vs Ship, WM WK ${Math.max(1, ow - 4)} to WK ${ow} purchase orders`], ['One row per purchase order, in units (packs). Rows dated after the report date are scheduled pickups, not shipments.'], [],
+    ['Fill status', 'PO #', 'Order date', 'MABD', 'Ship / pickup', 'WK ord', 'Load #', 'Pallets', 'Comment', ...SKUS.map(k => SKU_NAME[k]), 'Units ordered', 'Units shipped', 'Fill %']]
   for (const p of R.pos) {
-    const srpTot = SKUS.reduce((a, k) => a + p.srp[k], 0)
-    ov.push([p.shipped ? 'Shipped' : (p.status === 'Rerouting' ? 'Rerouting' : p.pickupDate ? 'Scheduled' : 'Not scheduled'), p.po, dateCell(p.orderDate), dateCell(p.mabd), dateCell(p.shipDate || p.pickupDate), p.wkOrdered > 52 ? p.wkOrdered - 52 : p.wkOrdered, p.load || 'Not assigned', p.pallets, p.comment, ...SKUS.map(k => p.srp[k] || null), srpTot, p.shipped ? srpTot : 0, p.units, p.unitsShipped, p.units ? p.unitsShipped / p.units : ''])
+    ov.push([p.shipped ? 'Shipped' : (p.status === 'Rerouting' ? 'Rerouting' : p.pickupDate ? 'Scheduled' : 'Not scheduled'), p.po, dateCell(p.orderDate), dateCell(p.mabd), dateCell(p.shipDate || p.pickupDate), p.wkOrdered > 52 ? p.wkOrdered - 52 : p.wkOrdered, p.load || 'Not assigned', p.pallets, p.comment, ...SKUS.map(k => p.srp[k] ? p.srp[k] * 6 : null), p.units, p.unitsShipped, p.units ? p.unitsShipped / p.units : ''])
   }
-  ov.push(['TOTAL', '', '', '', '', '', '', R.pos.reduce((a, p) => a + (p.pallets || 0), 0), '', ...SKUS.map(k => R.pos.reduce((a, p) => a + p.srp[k], 0)), R.pos.reduce((a, p) => a + SKUS.reduce((b, k) => b + p.srp[k], 0), 0), R.pos.reduce((a, p) => a + (p.shipped ? SKUS.reduce((b, k) => b + p.srp[k], 0) : 0), 0), R.pos.reduce((a, p) => a + p.units, 0), R.pos.reduce((a, p) => a + p.unitsShipped, 0)])
-  const ovs = sheet(ov, [12, 13, 11, 11, 12, 7, 12, 8, 40, 9, 9, 9, 9, 9, 9, 9, 10, 10, 11, 11, 8])
-  for (let r = 4; r < ov.length; r++) { const c = ovs[XLSX.utils.encode_cell({ r, c: 20 })]; if (c && c.t === 'n') c.z = '0.0%' }
+  ov.push(['TOTAL', '', '', '', '', '', '', R.pos.reduce((a, p) => a + (p.pallets || 0), 0), '', ...SKUS.map(k => R.pos.reduce((a, p) => a + p.srp[k], 0) * 6), R.pos.reduce((a, p) => a + p.units, 0), R.pos.reduce((a, p) => a + p.unitsShipped, 0)])
+  const ovs = sheet(ov, [12, 13, 11, 11, 12, 7, 12, 8, 40, 9, 9, 9, 9, 9, 9, 9, 11, 11, 8])
+  for (let r = 4; r < ov.length; r++) { const c = ovs[XLSX.utils.encode_cell({ r, c: 18 })]; if (c && c.t === 'n') c.z = '0.0%' }
   XLSX.utils.book_append_sheet(wb, ovs, 'Order vs Ship')
 
   // ---- Packaging ----
@@ -124,5 +124,7 @@ export function buildWorkbook(R: Results, S: Settings): Buffer {
   pk.push(['TOTAL', '', '', R.packaging.srpTotals.onHand, '', R.packaging.srpTotals.onOrder, Math.round(R.packaging.srp.reduce((a, s) => a + s.usage, 0))])
   XLSX.utils.book_append_sheet(wb, sheet(pk, [10, 22, 12, 14, 10, 14, 14, 16, 12, 10, 13, 14]), 'Packaging')
 
-  return Buffer.from(XLSX.write(wb, { type: 'buffer', bookType: 'xlsx', cellDates: true }) as Buffer)
+  // cellDates:false stores dates as Excel serials with a date format (exceljs misreads ISO date cells as 1905 dates)
+  const raw = Buffer.from(XLSX.write(wb, { type: 'buffer', bookType: 'xlsx', cellDates: false }) as Buffer)
+  try { return await styleWorkbook(raw) } catch (e) { console.error('[walmart weekly] workbook styling failed, sending unstyled', e); return raw }
 }

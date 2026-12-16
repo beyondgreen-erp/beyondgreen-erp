@@ -29,6 +29,7 @@
     "@tiptap/suggestion": "^3.23.1",
     "@types/jsbarcode": "^3.11.4",
     "@types/leaflet": "^1.9.21",
+    "exceljs": "^4.4.0",
     "fabric": "^7.4.0",
     "fflate": "^0.8.3",
     "imap-simple": "^5.1.0",

@@ -33,7 +33,7 @@ export async function generateReport(sb: SupabaseClient, reportDate: string, inp
   const subject = subjectFor(results)
   const id = existingId || crypto.randomUUID()
   const base = `${FOLDER}/${id}`
-  const xlsx = buildWorkbook(results, settings)
+  const xlsx = await buildWorkbook(results, settings)
   const xlsxPath = `${base}/Walmart_Weekly_Report_WK${results.wmWeek}_${reportDate}.xlsx`
   const up1 = await sb.storage.from(BUCKET).upload(xlsxPath, xlsx, { contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', upsert: true })
   if (up1.error) throw new Error('Workbook upload failed: ' + up1.error.message)
