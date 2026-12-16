@@ -160,7 +160,7 @@ export function buildZip(files: { name: string; data: Uint8Array }[]): Uint8Arra
 // ── Settings (prices etc.) ──
 export async function getSettings(): Promise<Record<string, any>> {
   const { data } = await admin.from('site_template_settings').select('key, value')
-  const o: Record<string, any> = { price_single: 4.99, price_pack: 19, price_pro_month: 9.99, price_pro_year: 59, print_credit_months: 12, checkout_enabled: true }
+  const o: Record<string, any> = { price_single: 4.99, price_pack: 19, price_pro_month: 9.99, price_pro_year: 59, print_credit_months: 12, checkout_enabled: true, editable_free: false }
   for (const r of (data || []) as any[]) o[r.key] = r.value
   return o
 }
@@ -189,7 +189,9 @@ export async function proAccess(memberId: string): Promise<{ all: boolean; packs
   const now = Date.now()
   const sub = rows.filter(r => (r.kind === 'pro_month' || r.kind === 'pro_year')).sort((a, b) => +new Date(b.created_at) - +new Date(a.created_at))[0] || null
   // A canceled plan keeps access until the paid period ends.
-  const all = rows.some(r => (r.kind === 'pro_month' || r.kind === 'pro_year') && (r.status === 'active' || r.status === 'canceled') && r.current_period_end && +new Date(r.current_period_end) > now)
+  const paidAll = rows.some(r => (r.kind === 'pro_month' || r.kind === 'pro_year') && (r.status === 'active' || r.status === 'canceled') && r.current_period_end && +new Date(r.current_period_end) > now)
+  // When editable files are set free (site_template_settings.editable_free), every signed-in member gets them all.
+  const all = paidAll || !!(await getSettings()).editable_free
   return {
     all,
     packs: rows.filter(r => r.kind === 'pack' && r.status === 'paid').map(r => r.category_slug),
