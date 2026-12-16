@@ -17,11 +17,13 @@ export async function GET(req: NextRequest) {
   if (!token) return NextResponse.json({ error: 'Outlook is not connected for ' + u.email }, { status: 400 })
   const sp = req.nextUrl.searchParams
   const q = (sp.get('q') || 'bG Weekly Update').replace(/"/g, '')
+  // raw=1: q is passed to Graph as-is (KQL, e.g. "from:cora@ivcsr.com AND received>=2026-12-09") instead of a subject match.
+  const raw = sp.get('raw') === '1'
   const top = Math.min(50, Math.max(1, Number(sp.get('top') || 10)))
   const full = sp.get('full') === '1'
   const headers = { Authorization: `Bearer ${token}`, Prefer: 'outlook.body-content-type="text"', ConsistencyLevel: 'eventual' }
   const get = async (folder: string) => {
-    const url = `https://graph.microsoft.com/v1.0/me/mailFolders/${folder}/messages?$search=${encodeURIComponent(`"subject:${q}"`)}&$top=${top}&${SELECT}${full ? ',body' : ''}`
+    const url = `https://graph.microsoft.com/v1.0/me/mailFolders/${folder}/messages?$search=${encodeURIComponent(raw ? `"${q}"` : `"subject:${q}"`)}&$top=${top}&${SELECT}${full ? ',body' : ''}`
     const r = await fetch(url, { headers })
     if (!r.ok) return { error: `${folder}: ${r.status} ${await r.text().catch(() => '')}`.slice(0, 300), items: [] as any[] }
     const j = await r.json()
