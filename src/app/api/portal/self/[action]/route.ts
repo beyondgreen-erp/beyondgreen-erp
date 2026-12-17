@@ -641,6 +641,38 @@ export async function OPTIONS(req: NextRequest) {
 const TOPIC_ROUTE: Record<string, string[]> = {}
 const SALES_TOPICS = ['Buy for my business', 'Contract manufacturing', 'Private label', 'Custom printing', 'Order support', 'Samples', 'Distributor or reseller', 'Spec sheet request', 'Spork pre-order', 'US cup pre-launch']
 
+// Spam screening for public contact forms. Junk is still stored (status Spam, with the reason in details)
+// so it can be reviewed, but it creates no lead, sends no team email and no auto-reply.
+const SPAM_RULES: [string, RegExp][] = [
+  ['breeder pitch', /\bbreeders?\b|\bpupp(?:y|ies)\b[\s\S]{0,120}\b(?:homes?|families|waitlist|deposit)\b/i],
+  ['finance pitch', /\bMCA\b|merchant cash advance|working capital|private capital|business loans?|line of credit|interested in backing|investment opportunit|daily (?:MCA )?pulls/i],
+  ['marketing pitch', /guest post|backlink|\bSEO\b|who (?:looks after|manages|runs) the blog|free call to talk|what AI could do|AI companies are paying|outsourced[\s\S]{0,40}sales|lead generation|appointment setting|full.cycle B2B sales|seeking new customers in|marketing department for|radio show|sponsorship (?:package|opportunit)|from first enquiry to quote/i],
+  ['fake project', /planning a commercial project and are seeking a qualified company|put together a document that outlines|we need reliable suppliers for|prime contractor for federal|federal agencies buy/i],
+  ['event or vendor pitch', /largest B2B event|(?:exhibitor|booth) space|we have over \d+ years of experience in manufacturing|global business division/i],
+]
+async function spamReason(o: { topic: string; name: string; company: string; email: string; message: string; ip: string; t: number }): Promise<string> {
+  if (o.topic === 'Vendor or service pitch') return 'vendor or service pitch'
+  if (!o.t) return 'sent without the website form script'
+  const text = `${o.name}\n${o.company}\n${o.message}`
+  for (const [why, re] of SPAM_RULES) if (re.test(text)) return why
+  const links = (o.message.match(/https?:\/\/|www\./gi) || []).length - (o.message.match(/byndgrn\.com/gi) || []).length
+  if (links >= 2) return 'several links'
+  // Same sender or same text as something already marked Spam.
+  const since = new Date(Date.now() - 90 * 86400000).toISOString()
+  const { count: byEmail } = await admin.from('website_inquiries').select('id', { count: 'exact', head: true }).eq('status', 'Spam').gte('created_at', since).eq('email', o.email)
+  if ((byEmail || 0) > 0) return 'sender already marked spam'
+  if (o.ip) {
+    const { count: byIp } = await admin.from('website_inquiries').select('id', { count: 'exact', head: true }).eq('status', 'Spam').gte('created_at', new Date(Date.now() - 30 * 86400000).toISOString()).eq('ip', o.ip)
+    if ((byIp || 0) > 0) return 'network already marked spam'
+  }
+  const head = o.message.slice(0, 80)
+  if (head.length >= 40) {
+    const { count: same } = await admin.from('website_inquiries').select('id', { count: 'exact', head: true }).eq('status', 'Spam').gte('created_at', since).ilike('message', likeExact(head) + '%')
+    if ((same || 0) > 0) return 'same text as earlier spam'
+  }
+  return ''
+}
+
 async function websiteForm(req: NextRequest, body: any): Promise<NextResponse> {
   const h = corsHeaders(req)
   const out = (b: any, status = 200) => NextResponse.json(b, { status, headers: { ...h, 'Cache-Control': 'no-store' } })
@@ -692,6 +724,11 @@ async function websiteForm(req: NextRequest, body: any): Promise<NextResponse> {
   }
   const extra: Record<string, string> = {}
   for (const k of ['phone', 'role', 'volume', 'products', 'location', 'zip', 'linkedin', 'interest', 'timeline', 'branding', 'service', 'item', 'monthly_cases', 'landed_cost']) if (str(body[k])) extra[k] = str(body[k], 300)
+  const spam = await spamReason({ topic, name, company, email, message, ip, t: num(body.t) })
+  if (spam) {
+    await admin.from('website_inquiries').insert({ kind: str(body.kind, 40) || 'contact', topic, name, company: company || null, email, phone: extra.phone || null, message: message || null, details: { ...extra, spam_reason: spam }, page: str(body.page, 200) || null, ip: ip || null, status: 'Spam' })
+    return out({ ok: true })
+  }
   // Sales-type inquiries become (or attach to) a Lead on Customer/Leads.
   let customerId: string | null = null
   if (SALES_TOPICS.includes(topic) || body.kind === 'contact') {
