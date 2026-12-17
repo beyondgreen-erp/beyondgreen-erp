@@ -4,7 +4,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createSupabaseServerClient } from '@/lib/supabase'
 import { STAFF_DOMAINS, NOTIFY_SIGNUPS, NOTIFY_ORDERS, sendEmail, esc, button, likeExact } from '@/lib/portalServer'
-import { admin, cors, str, memberFromReq, shopOn, shopifyCheckout, SITE_PUBLIC } from '@/lib/siteTemplates'
+import { admin, cors, str, emailOk, memberFromReq, shopOn, shopifyCheckout, SITE_PUBLIC } from '@/lib/siteTemplates'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -125,6 +125,50 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     const pr = priceFor(x.p, st, Math.floor(Number(b.qty) || 0), colors, ruleOf(x.t, x.p), str(b.product_color, 40))
     if (!pr) return out(req, { error: `Minimum order is ${x.p.moq.toLocaleString()}.`, moq: x.p.moq }, 400)
     return out(req, { ok: true, ...pr, colors })
+  }
+
+  // Public quote request from the 3D mockup generator for visitors who are not signed in.
+  // Saves the design and a proof image so the team sees exactly what was designed.
+  if (action === 'guest-quote') {
+    if (str(b.website_url)) return out(req, { ok: true })                                      // honeypot
+    if (Number(b.t) && Date.now() - Number(b.t) < 2500) return out(req, { ok: true })           // filled in by a bot
+    const name = str(b.name, 120), email = str(b.email, 200).toLowerCase(), company = str(b.company, 200), phone = str(b.phone, 40)
+    if (!name) return out(req, { error: 'Please enter your name.' }, 400)
+    if (!emailOk(email)) return out(req, { error: 'Please enter a valid email.' }, 400)
+    const x = await loadOne(str(b.category, 80), str(b.slug, 120))
+    if (!x) return out(req, { error: 'Item not found.' }, 404)
+    const ip = (req.headers.get('x-forwarded-for') || '').split(',')[0].trim()
+    if (ip) {
+      const { count } = await admin.from('website_inquiries').select('id', { count: 'exact', head: true }).eq('ip', ip).gte('created_at', new Date(Date.now() - 3600000).toISOString())
+      if ((count || 0) >= 6) return out(req, { error: 'Too many requests from this network. Please email info@byndgrn.com.' }, 429)
+    }
+    const qty = Math.floor(Number(b.qty) || 0)
+    let proof_path: string | null = null
+    const pm = String(b.proof || '').match(/^data:image\/(png|jpeg);base64,(.+)$/)
+    if (pm) {
+      const buf = Buffer.from(pm[2], 'base64')
+      if (buf.length <= 6 * 1024 * 1024) {
+        proof_path = `guest/proofs/${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}.${pm[1] === 'png' ? 'png' : 'jpg'}`
+        await admin.storage.from(BUCKET).upload(proof_path, buf, { contentType: `image/${pm[1]}` })
+      }
+    }
+    const design = b.design && typeof b.design === 'object' && JSON.stringify(b.design).length <= 900000 ? b.design : null
+    let customerId: string | null = null
+    const { data: hit } = await admin.from('customers').select('id').ilike('email', likeExact(email)).not('is_merged', 'is', true).limit(1)
+    if (hit && hit.length) customerId = (hit[0] as any).id
+    else {
+      const { data: c } = await admin.from('customers').insert({ company_name: company || name, contact_name: name, email, phone: phone || null, board: 'customer', customer_status: 'Lead', lead_source: 'Website: Mockup generator', is_active: true, is_scraped_lead: false, notes: `Mockup generator quote: ${x.t.item}` }).select('id').single()
+      customerId = (c as any)?.id || null
+    }
+    const notes = str(b.notes, 3000) || null, zip = str(b.ship_zip, 12) || null
+    const { data: ord, error } = await admin.from('site_design_orders').insert({ member_id: null, email, company: company || null, name, phone: phone || null, template_id: x.t.id, template_item: x.t.item, category: x.t.category, kind: 'quote', quantity: qty || null, colors: 1, design, proof_path, asset_paths: [], notes, ship_zip: zip, status: 'Quote requested', customer_id: customerId, origin: x.p.origin, options: { source: 'mockup-generator' } }).select('id').single()
+    if (error || !ord) return out(req, { error: 'We could not send your request. Please try again or email info@byndgrn.com.' }, 500)
+    await admin.from('website_inquiries').insert({ kind: 'design-center', topic: 'Mockup generator quote', name, company: company || null, email, phone: phone || null, message: `Quote request: ${x.t.item}${qty ? `, ${qty.toLocaleString()} pcs` : ''}. ${notes || ''}`, details: { order_id: (ord as any).id, ship_zip: zip, source: 'mockup-generator' }, page: '/pages/packaging-mockup-generator', ip: ip || null, customer_id: customerId })
+    let proofUrl: string | null = null
+    if (proof_path) { const { data: su } = await admin.storage.from(BUCKET).createSignedUrl(proof_path, 60 * 60 * 24 * 7); proofUrl = su?.signedUrl || null }
+    await sendEmail({ to: NOTIFY_SIGNUPS, subject: `Mockup generator quote request: ${x.t.item} for ${company || name}`, html: `<p style="margin:0 0 8px"><b>${esc(name)}</b> (${esc(email)}${phone ? `, ${esc(phone)}` : ''})${company ? `, ${esc(company)}` : ''}</p><p style="margin:0 0 8px">${esc(x.t.item)}${qty ? ` · ${qty.toLocaleString()} pcs` : ''}${zip ? ` · Ship to ZIP ${esc(zip)}` : ''}</p>${notes ? `<p style="margin:0 0 8px">Notes: ${esc(notes)}</p>` : ''}${proofUrl ? button(proofUrl, 'See their design') : '<p style="margin:0 0 8px">No design image was attached.</p>'}<p style="margin:0">Please send a quote within 1 business day. The design is saved under Design Center orders.</p>` })
+    await sendEmail({ to: [email], subject: `We got your design for ${x.t.item}`, html: `<p style="margin:0 0 12px">Hi ${esc(name.split(' ')[0] || 'there')},</p><p style="margin:0 0 12px">Thanks for designing your ${esc(x.t.item)}. Our team will send your quote within 1 business day.</p><p style="margin:0 0 12px">Next, our prepress team checks your artwork and sends a digital proof for your approval before anything is printed.</p><p style="margin:0;font-size:13px;color:#6b7280">Questions? Call (866) 364-9466 or email info@byndgrn.com.</p>` })
+    return out(req, { ok: true, id: (ord as any).id })
   }
 
   const m = await memberFromReq(req)
