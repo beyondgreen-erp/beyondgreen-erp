@@ -16,11 +16,15 @@ export interface PbPrintLine {
   case_size: string | null; case_weight: string | number | null; cases_per_pallet: number | null; color: string | null; print_color: string | null
   size: string | null; thickness: string | null; weight_g: number | null; special: string | null; by_order: PbPrintByOrder[]; bom: PbPrintBom[]
   material?: string | null; gusset?: string | null; seal_type?: string | null; perforation?: string | null; print_plate?: string | null
+  /** finished goods lots already logged on this work order for this SKU (filled in by the board before printing) */
+  lots?: string[]
 }
 export interface PbPrint {
   board: { key: string; title: string }
   wo: { id: string; code: string | null; status: string | null; notes: string | null; start_date: string | null; due_date: string | null; created_at: string | null; operator: string | null; machine: string | null; printed_by: string | null; supervisor?: string | null; scheduled_date?: string | null; scheduled_start?: string | null; shift?: string | null }
   orders: PbPrintOrder[]; lines: PbPrintLine[]
+  /** lot code prefix for this board (MTSC, MTSB, PLB, CMM): lot = PREFIX-SKU-YYMMDD of the day made */
+  lotPrefix?: string | null
 }
 
 const n = (v: any) => Number(v) || 0
@@ -141,20 +145,26 @@ export function buildPbWorkOrderPdf(d: PbPrint): jsPDF {
     }
     if (l.special) wide('Special Instructions', l.special)
     if (d.wo.notes) wide('Notes', d.wo.notes)
-    row(['Made so far', n(l.made) ? `${fmt(l.made)} ${l.uom || ''}` : ''], ['Lot #', ''])
+    // lots logged so far: MTSC-SKU-261207, -261208, -261211 (same code, one per production day)
+    const lotsTxt = (l.lots || []).map((x, i, a) => { const base = x.replace(/-\d{6}$/, ''); return i > 0 && a[0].replace(/-\d{6}$/, '') === base ? x.slice(base.length) : x }).join(', ')
+    row(['Made so far', n(l.made) ? `${fmt(l.made)} ${l.uom || ''}` : ''], ['Lot #', (l.lots || []).length > 1 ? 'See below' : lotsTxt])
+    if ((l.lots || []).length > 1) wide('Lot #', lotsTxt)
     if (l.by_order.length) {
       bar('BY ORDER')
       table(['SO #', 'PO #', 'Customer', 'Ordered', `${l.uom || 'Units'}`, 'Cases', 'Ship'], [0.11, 0.15, 0.27, 0.13, 0.12, 0.1, 0.12],
         l.by_order.map(b => { const o = d.orders.find(x => x.order_number === b.order_number); return [String(b.order_number || ''), b.po_number || '', o?.customer || '', `${fmt(b.qty)} ${b.uom || ''}`, fmt(b.units), fmt(caseMath(l, n(b.units)).cases), fmtDate(o?.ship_date)] }))
     }
     if (l.bom.length) {
-      bar('MATERIALS (BOM)')
-      table(['Component', 'Description', 'Basis', 'Per', 'Needed'], [0.16, 0.38, 0.19, 0.1, 0.17],
+      bar('MATERIALS (BOM): record the lot / batch # used')
+      table(['Component', 'Description', 'Basis', 'Per', 'Needed', 'Lot / Batch #'], [0.13, 0.3, 0.14, 0.08, 0.14, 0.21],
         l.bom.map(b => {
           const need = bomNeed(l, b, units)
           const basis = b.uom_type === 'percentage' ? '% weight' : b.case_level ? 'per case' : b.uom_type === 'pcs_pack' ? 'per pack' : 'per unit'
-          return [b.component, b.name || '', bi(basis), b.uom_type === 'percentage' ? `${fmt(b.qty)}%` : fmt(b.qty), `${fmt(need.qty)} ${need.uom}`]
-        }))
+          return [b.component, b.name || '', bi(basis), b.uom_type === 'percentage' ? `${fmt(b.qty)}%` : fmt(b.qty), `${fmt(need.qty)} ${need.uom}`, '']
+        }), 1)
+    } else {
+      bar('MATERIALS: record the lot / batch # used')
+      table(['Material', 'Lot / Batch #', 'Qty Used'], [0.45, 0.35, 0.2], [], 3, ['Material', 'Lote #', 'Cantidad usada'])
     }
     // Production Log section removed Dec 4, 2026 (Shea): it pushed the work order onto a second page. Production is logged on the board.
     bar('SIGN-OFF')
@@ -170,7 +180,7 @@ export function buildPbWorkOrderPdf(d: PbPrint): jsPDF {
 }
 
 /** Same 4x6 case labels as the straw board, counted in this board's cases. */
-export function pbAsLabelPrint(d: PbPrint): { print: StrawPrint; unit: string } {
+export function pbAsLabelPrint(d: PbPrint): { print: StrawPrint; unit: string; lotPrefix: string | null } {
   const labels = uniq(d.lines.map(l => caseMath(l, 1).label))
   const lines = d.lines.map(l => {
     const cm = caseMath(l, n(l.target))
@@ -183,7 +193,7 @@ export function pbAsLabelPrint(d: PbPrint): { print: StrawPrint; unit: string } 
       bom: [],
     }
   })
-  return { print: { wo: d.wo, orders: d.orders, lines } as StrawPrint, unit: labels.length === 1 ? labels[0] : 'UNITS' }
+  return { print: { wo: d.wo, orders: d.orders, lines } as StrawPrint, unit: labels.length === 1 ? labels[0] : 'UNITS', lotPrefix: d.lotPrefix || (d.wo.code || '').split('-')[0] || null }
 }
 export function planPbLabels(d: PbPrint) { return planStrawLabels(pbAsLabelPrint(d).print) }
-export async function buildPbCaseLabels(d: PbPrint) { const { print, unit } = pbAsLabelPrint(d); return buildStrawCaseLabels(print, undefined, unit) }
+export async function buildPbCaseLabels(d: PbPrint) { const { print, unit, lotPrefix } = pbAsLabelPrint(d); return buildStrawCaseLabels(print, undefined, unit, lotPrefix) }

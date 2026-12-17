@@ -210,7 +210,12 @@ export default function ProductionBoard({ boardKey }: { boardKey: string }) {
   async function loadPrint(wo: WO): Promise<PbPrint | null> {
     const { data, error } = await sb.rpc('pb_wo_print', { p_wo: wo.id })
     if (error) { setFlash('⚠ ' + error.message); return null }
-    return applyWoDetails(data as PbPrint, await loadWoDetails(sb, wo.id))
+    const d = applyWoDetails(data as PbPrint, await loadWoDetails(sb, wo.id))
+    // finished goods lots already logged on this work order, so the printed Lot # is filled in
+    const { data: ents } = await sb.from('pb_production_entries').select('sku, lot_number').eq('work_order_id', wo.id).is('voided_at', null)
+    for (const l of d?.lines || []) l.lots = Array.from(new Set(((ents as any[]) || []).filter(e => String(e.sku).toUpperCase() === String(l.sku).toUpperCase()).map(e => String(e.lot_number || '')).filter(Boolean))).sort()
+    if (d) d.lotPrefix = cfg?.wo_prefix || (wo.wo_code || '').split('-')[0] || null
+    return d
   }
   async function printWo(wo: WO) {
     setBusy(true)
@@ -539,29 +544,48 @@ function LogSheet({ sb, cfg, catalog, stock, wos, prog, today, itemWord, onClose
 }) {
   const [date, setDate] = useState(today)
   const [woId, setWoId] = useState('')
-  const [rows, setRows] = useState<{ sku: string; qty: string }[]>([{ sku: '', qty: '' }])
+  // lots: the material lots that went into this item (traceability, Dec 17 2026 mock recall CAPA)
+  type LotIn = { material: string; lot: string }
+  type Row = { sku: string; qty: string; lots: LotIn[] }
+  const [rows, setRows] = useState<Row[]>([{ sku: '', qty: '', lots: [] }])
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
-  const set = (i: number, p: Partial<{ sku: string; qty: string }>) => setRows(r => r.map((x, j) => j === i ? { ...x, ...p } : x))
+  const set = (i: number, p: Partial<Row>) => setRows(r => r.map((x, j) => j === i ? { ...x, ...p } : x))
+  const setLot = (i: number, k: number, p: Partial<LotIn>) => setRows(r => r.map((x, j) => j === i ? { ...x, lots: x.lots.map((l, m) => m === k ? { ...l, ...p } : l) } : x))
+  // pick an item: one lot line per BOM component (plus any the operator adds)
+  async function pickSku(i: number, sku: string) {
+    set(i, { sku, lots: sku ? [{ material: '', lot: '' }] : [] })
+    if (!sku) return
+    const { data } = await sb.from('product_bom').select('component_sku, role').ilike('finished_good_sku', sku)
+    const comps: string[] = Array.from(new Set(((data as any[]) || []).map(b => String(b.component_sku || '').trim()).filter(Boolean)))
+    if (comps.length) set(i, { sku, lots: comps.map(c => ({ material: c, lot: '' })) })
+  }
   // items on the chosen work order first, then the rest of the category
   // only the items on the chosen work order (or on any open work order when Auto)
   const onWo = new Set(prog.filter(p => (woId ? p.work_order_id === woId : wos.some(w => w.id === p.work_order_id))).map(p => p.sku))
   const opts = catalog.filter(c => onWo.has(c.sku.toUpperCase()))
-  useEffect(() => { setRows(rs => rs.map(r => (r.sku && !onWo.has(r.sku.toUpperCase()) ? { ...r, sku: '' } : r))) }, [woId]) // eslint-disable-line
+  useEffect(() => { setRows(rs => rs.map(r => (r.sku && !onWo.has(r.sku.toUpperCase()) ? { ...r, sku: '', lots: [] } : r))) }, [woId]) // eslint-disable-line
   async function save() {
     setErr('')
     const good = rows.filter(r => r.sku && Number(r.qty) > 0)
     if (!good.length) { setErr(`Pick a ${itemWord} and enter how many were made.`); return }
+    const noLot = good.filter(r => !r.lots.some(l => l.lot.trim()))
+    if (noLot.length) { setErr(`Enter the lot / batch # of the materials used for ${noLot.map(r => r.sku).join(', ')}. Every finished lot must trace back to its material lots.`); return }
     setBusy(true)
-    const ids: string[] = []; const ok: string[] = []; const bad: string[] = []
+    const ids: string[] = []; const ok: string[] = []; const bad: string[] = []; const lotBad: string[] = []
     for (const r of good) {
       const { data, error } = await sb.rpc('pb_record_production', { p_board: cfg.key, p_sku: r.sku, p_qty: Number(r.qty), p_date: date, p_wo: woId || null, p_note: note.trim() || null })
-      if (error) bad.push(`${r.sku}: ${error.message}`); else { ok.push(`${r.qty} ${(data as any)?.uom || ''} × ${r.sku}`); if ((data as any)?.id) ids.push((data as any).id) }
+      if (error) { bad.push(`${r.sku}: ${error.message}`); continue }
+      ok.push(`${r.qty} ${(data as any)?.uom || ''} × ${r.sku}`); if ((data as any)?.id) ids.push((data as any).id)
+      const lots = r.lots.filter(l => l.lot.trim()).map(l => ({ material: l.material.trim(), lot: l.lot.trim() }))
+      const { error: le } = await sb.rpc('lot_add_inputs', { p_lot: (data as any)?.lot || '', p_lots: lots, p_entry: (data as any)?.id || null })
+      if (le) lotBad.push(`${r.sku}: ${le.message}`)
     }
     setBusy(false)
     if (bad.length) { setErr((ok.length ? `Saved: ${ok.join(', ')}. ` : '') + 'Not saved — ' + bad.join(' · ')); setRows(rows.filter(r => bad.some(b => b.startsWith(r.sku + ':')))); return }
-    onSaved(`✓ Saved ${ok.join(', ')} for ${fmtDay(date)} — inventory updated, materials taken out.`, ids, ok.join(', '))
+    if (lotBad.length) { alert(`Production saved, but the material lots were not: ${lotBad.join(' · ')}. Add them on Compliance > Lot Trace.`) }
+    onSaved(`✓ Saved ${ok.join(', ')} for ${fmtDay(date)} — inventory updated, materials taken out${lotBad.length ? '' : ', material lots recorded'}.`, ids, ok.join(', '))
   }
   const inp = 'h-11 border border-[#E4E6EE] rounded-lg px-3 text-sm w-full'
   return (
@@ -581,7 +605,7 @@ function LogSheet({ sb, cfg, catalog, stock, wos, prog, today, itemWord, onClose
           const st = stock.find(s => s.sku === r.sku.toUpperCase())
           return (
             <div key={i} className="rounded-xl border border-[#ECEEF3] p-3 space-y-2">
-              <select value={r.sku} onChange={e => set(i, { sku: e.target.value })} className={inp}>
+              <select value={r.sku} onChange={e => pickSku(i, e.target.value)} className={inp}>
                 <option value="">{opts.length ? `Pick a ${itemWord} on this work order…` : `No ${itemWord}s on this work order`}</option>
                 {opts.map(s => <option key={s.sku} value={s.sku}>{s.sku} — {s.product_name}</option>)}
               </select>
@@ -590,10 +614,21 @@ function LogSheet({ sb, cfg, catalog, stock, wos, prog, today, itemWord, onClose
                 {c && <span className="text-sm text-gray-500 shrink-0">{u(c.unit_of_measure)}</span>}
                 {rows.length > 1 && <button onClick={() => setRows(rs => rs.filter((_, j) => j !== i))} className="text-gray-400 text-xl px-2">&times;</button>}
               </div>
+              {r.sku && (
+                <div className="rounded-lg bg-[#F7F8FB] border border-[#ECEEF3] p-2 space-y-1.5">
+                  <p className="text-[11px] font-semibold text-gray-600">Material lots used <span className="font-normal text-gray-400">(required: resin batch, molded part lot, napkin, salt, pepper, wrapper…)</span></p>
+                  {r.lots.map((l, k) => (
+                    <div key={k} className="flex items-center gap-1.5">
+                      <input value={l.material} onChange={e => setLot(i, k, { material: e.target.value })} placeholder="Material" className="h-9 border border-[#E4E6EE] rounded px-2 text-xs w-[40%] bg-white" />
+                      <input value={l.lot} onChange={e => setLot(i, k, { lot: e.target.value })} placeholder="Lot / batch #" className="h-9 border border-[#E4E6EE] rounded px-2 text-xs flex-1 bg-white font-mono" />
+                      {r.lots.length > 1 && <button onClick={() => set(i, { lots: r.lots.filter((_, m) => m !== k) })} className="text-gray-400 text-lg px-1" aria-label="Remove lot">&times;</button>}
+                    </div>))}
+                  <button onClick={() => set(i, { lots: [...r.lots, { material: '', lot: '' }] })} className="text-[11px] font-semibold" style={{ color: cfg.accent }}>+ Another material lot</button>
+                </div>)}
               {c && <p className="text-[11px] text-gray-500">{Number(r.qty) > 0 ? `→ +${fmtN(r.qty)} ${u(c.unit_of_measure)} into inventory${cm && (cm.perCase > 1) ? ` (${fmtN(cm.cases)} cases of ${fmtN(cm.perCase)})` : ''}` : `Counted in ${u(c.unit_of_measure)}${num(c.case_qty) > 1 ? ` · ${fmtN(c.case_qty)} per case` : ''}`}{st ? ` · on hand now ${fmtN(st.on_hand)}` : ''}</p>}
             </div>)
         })}
-        <button onClick={() => setRows(r => [...r, { sku: '', qty: '' }])} className="text-sm font-semibold" style={{ color: cfg.accent }}>+ Another item</button>
+        <button onClick={() => setRows(r => [...r, { sku: '', qty: '', lots: [] }])} className="text-sm font-semibold" style={{ color: cfg.accent }}>+ Another item</button>
         <div><label className="text-xs text-gray-500">Note (optional)</label><input value={note} onChange={e => setNote(e.target.value)} placeholder="Machine, shift, anything worth knowing" className={inp} /></div>
         {err && <p className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{err}</p>}
       </div>

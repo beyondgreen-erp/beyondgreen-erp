@@ -26,6 +26,21 @@ export default function LotTracePage() {
   const [me, setMe] = useState('')
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState('')
+  // record material lots on a finished lot (backward trace)
+  const [addLots, setAddLots] = useState<{ material: string; lot: string }[]>([{ material: '', lot: '' }])
+  const [lotBusy, setLotBusy] = useState(false)
+  const [lotMsg, setLotMsg] = useState('')
+  async function saveInputLots() {
+    if (!res?.found) return
+    const lots = addLots.filter(l => l.lot.trim()).map(l => ({ material: l.material.trim(), lot: l.lot.trim() }))
+    if (!lots.length) { setLotMsg('Enter at least one lot / batch #.'); return }
+    setLotBusy(true); setLotMsg('')
+    const { error } = await sb.rpc('lot_add_inputs', { p_lot: res.lot.lot_number, p_lots: lots })
+    setLotBusy(false)
+    if (error) { setLotMsg(error.message); return }
+    setAddLots([{ material: '', lot: '' }]); setLotMsg(`Saved ${lots.length} material lot(s).`)
+    run(res.lot.lot_number)
+  }
 
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t) }, [])
   useEffect(() => {
@@ -159,8 +174,22 @@ export default function LotTracePage() {
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
             <div className="bg-white rounded-2xl border border-[#E4E6EE] p-4">
               <h2 className="font-semibold text-[#1A1D2E] mb-2"><i className="ti ti-arrow-back-up text-gray-400" /> Back: raw materials</h2>
-              {res.rawMaterials.length ? res.rawMaterials.map((r: any, i: number) => <div key={i} className="text-sm py-1.5 border-b border-[#F1F2F6]"><p className="font-medium">{r.lot_number}</p><p className="text-xs text-gray-500">{r.product_name || r.sku} · {r.supplier} · received {fmtDate(r.received_date)}</p></div>)
+              {(res.inputs || []).length > 0 && <div className="mb-2">{res.inputs.map((x: any, i: number) => <p key={i} className="text-sm py-0.5"><span className="text-gray-500">{x.material || 'Material'}:</span> <span className="font-mono font-medium">{x.lot}</span></p>)}</div>}
+              {res.rawMaterials.length ? res.rawMaterials.map((r: any, i: number) => <div key={i} className="text-sm py-1.5 border-b border-[#F1F2F6]"><p className="font-medium">{r.lot_number}</p><p className="text-xs text-gray-500">{r.product_name || r.sku} · {r.supplier}{r.po_number ? ` · PO ${r.po_number}` : ''} · {r.source === 'Our lot' ? 'made' : 'received'} {fmtDate(r.received_date)}</p></div>)
                 : <p className="text-sm text-gray-400">{res.inputLots.length ? `Input lots ${res.inputLots.join(', ')} were not found in Receiving.` : 'No input lots recorded.'}</p>}
+              <div className="mt-3 pt-3 border-t border-[#F1F2F6] print:hidden">
+                <p className="text-xs font-semibold text-gray-600 mb-1">Record material lots used in this lot</p>
+                {addLots.map((l, i) => (
+                  <div key={i} className="flex gap-1.5 mb-1.5">
+                    <input value={l.material} onChange={e => setAddLots(a => a.map((x, j) => j === i ? { ...x, material: e.target.value } : x))} placeholder="Material (e.g. BGFRK, resin, napkin)" className="w-[45%] border border-[#E4E6EE] rounded px-2 py-1.5 text-xs" />
+                    <input value={l.lot} onChange={e => setAddLots(a => a.map((x, j) => j === i ? { ...x, lot: e.target.value } : x))} placeholder="Lot / batch #" className="flex-1 border border-[#E4E6EE] rounded px-2 py-1.5 text-xs font-mono" />
+                  </div>))}
+                <div className="flex items-center gap-3">
+                  <button onClick={() => setAddLots(a => [...a, { material: '', lot: '' }])} className="text-xs font-semibold text-emerald-700">+ Another</button>
+                  <button onClick={saveInputLots} disabled={lotBusy} className="ml-auto text-xs font-semibold px-3 py-1.5 rounded-lg text-white disabled:opacity-50" style={{ background: '#00A84F' }}>{lotBusy ? 'Saving…' : 'Save lots'}</button>
+                </div>
+                {lotMsg && <p className="text-xs mt-1 text-gray-600">{lotMsg}</p>}
+              </div>
             </div>
             <div className="bg-white rounded-2xl border border-[#E4E6EE] p-4">
               <h2 className="font-semibold text-[#1A1D2E] mb-2"><i className="ti ti-building-factory-2 text-gray-400" /> Production</h2>

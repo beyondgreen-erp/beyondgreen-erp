@@ -65,6 +65,9 @@ interface PlanRow {
   unitPrice: number
   // Actual quantity shipped this shipment (in the UOM) — never more than ordered.
   shippedUnits: number
+  // Finished goods lot(s) in this shipment (from the case labels), comma separated. Saved on the
+  // shipment line so a recall can trace forward by lot (Dec 17 2026 mock recall CAPA).
+  lot?: string
   // Session-only per-case boxes (size in inches, weight in lb). boxes.length === cases.
   boxes: BoxSpec[]
   // When true (default), one size/weight applies to every case (no per-box entry).
@@ -218,6 +221,22 @@ export default function ShippingQueuePage() {
   const [priorShipments, setPriorShipments] = useState(0)
   const [draftMsg, setDraftMsg] = useState('')
   const [plan, setPlan] = useState<PlanRow[]>([])
+  // finished goods lots with stock left, per SKU (oldest first), offered in each line's Lot # box
+  const [lotOpts, setLotOpts] = useState<Record<string, string[]>>({})
+  const lotSkuKey = Array.from(new Set(plan.map(r => String(r.sku || '').trim()).filter(Boolean))).sort().join('|')
+  useEffect(() => {
+    const skus = lotSkuKey ? lotSkuKey.split('|') : []
+    if (!skus.length) { setLotOpts({}); return }
+    let live = true
+    sb.from('lot_codes').select('sku, lot_number, produced_date, qty_remaining').in('sku', skus).eq('lot_type', 'Finished Goods').order('produced_date', { ascending: true }).limit(500)
+      .then(({ data }: any) => {
+        if (!live) return
+        const m: Record<string, string[]> = {}
+        for (const x of (data as any[]) || []) { if (Number(x.qty_remaining) <= 0) continue; const k = String(x.sku).toUpperCase(); (m[k] = m[k] || []).push(x.lot_number) }
+        setLotOpts(m)
+      })
+    return () => { live = false }
+  }, [lotSkuKey]) // eslint-disable-line react-hooks/exhaustive-deps
   // Persistence of the Line items card. Edits (UOM, units/case, ordered, shipped, box sizes,
   // added/removed lines) used to live only in the browser and vanished on reopen; they are now
   // kept in sales_orders.pack_draft and autosaved a moment after each change.
@@ -543,7 +562,7 @@ export default function ShippingQueuePage() {
             return { ...r, uom: sv.uom ?? r.uom, unitsPerCase: Number(sv.unitsPerCase) || r.unitsPerCase, units: Number(sv.units ?? r.units),
               shippedUnits: Number(sv.shippedUnits ?? r.shippedUnits), boxes, cases: boxes.length,
               caseWeightLb: Number(sv.caseWeightLb ?? r.caseWeightLb), sameBox: sv.sameBox ?? r.sameBox,
-              description: sv.description || r.description }
+              description: sv.description || r.description, lot: sv.lot || r.lot || '' }
           })
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           for (const sv of savedRows.filter((x: any) => x.manual)) {
@@ -551,7 +570,7 @@ export default function ShippingQueuePage() {
             restored.push({ sku: sv.sku || '', description: sv.description || '', units: Number(sv.units) || 0, unitsPerCase: Number(sv.unitsPerCase) || 1,
               cases: boxes.length, caseWeightLb: Number(sv.caseWeightLb) || 0, gramsPerUnit: 0, upc: null, customerPart: null, gtinImageUrl: null,
               uom: sv.uom || 'ea', packaging: '', done: 0, productId: null, lineId: null, unitPrice: Number(sv.unitPrice) || 0,
-              shippedUnits: Number(sv.shippedUnits) || 0, boxes, sameBox: sv.sameBox !== false, manual: true })
+              shippedUnits: Number(sv.shippedUnits) || 0, boxes, sameBox: sv.sameBox !== false, manual: true, lot: sv.lot || '' })
           }
           setRemovedLineIds(removed)
         }
@@ -576,7 +595,7 @@ export default function ShippingQueuePage() {
       // The whole Line items card, so every edit comes back exactly as it was left.
       rows: plan.map(r => ({ lineId: r.lineId, sku: r.sku, description: r.description, manual: !!r.manual, uom: r.uom,
         unitsPerCase: r.unitsPerCase, units: r.units, shippedUnits: r.shippedUnits, boxes: r.boxes, sameBox: r.sameBox,
-        caseWeightLb: r.caseWeightLb, unitPrice: r.unitPrice })),
+        caseWeightLb: r.caseWeightLb, unitPrice: r.unitPrice, lot: r.lot || '' })),
       removed: removedLineIds,
       lines: plan.map(r => ({ sku: r.sku, cases: r.cases, unitsPerCase: r.unitsPerCase })),
       baseSig: baseSigRef.current,
@@ -616,6 +635,7 @@ export default function ShippingQueuePage() {
     }])
     invalidateBol()
   }
+  function setLotNo(i: number, v: string) { setPlan(p => p.map((r, idx) => idx === i ? { ...r, lot: v } : r)) }
   function setDesc(i: number, v: string) { setPlan(p => p.map((r, idx) => idx === i ? { ...r, description: v } : r)); invalidateBol() }
   function setSku(i: number, v: string) { setPlan(p => p.map((r, idx) => idx === i ? { ...r, sku: v } : r)); invalidateBol() }
 
@@ -1491,7 +1511,7 @@ app_billed: true,
       // shipment happened but not what was in it.
       const lineRows = plan
         .filter(r => (Number(r.shippedUnits) || 0) > 0)
-        .map(r => ({ shipment_id: targetId, order_line_id: r.lineId, sku: r.sku || null, product_name: r.description || null, qty_shipped: Number(r.shippedUnits) || 0 }))
+        .map(r => ({ shipment_id: targetId, order_line_id: r.lineId, sku: r.sku || null, product_name: r.description || null, qty_shipped: Number(r.shippedUnits) || 0, lot_number: (r.lot || '').trim() || null }))
       if (lineRows.length) {
         const { error: slErr } = await sb.from('shipment_lines').insert(lineRows)
         if (slErr) console.error('shipment_lines insert error:', slErr.message)
@@ -1599,6 +1619,8 @@ if (r.lineId || !r.sku) continue
 const l = bySku.get(String(r.sku).trim().toUpperCase())
 if (l) { r.lineId = l.id; if (!r.unitPrice) r.unitPrice = Number(l.unit_price) || 0 }
 }
+const noLot = plan.filter(r => (Number(r.shippedUnits) || 0) > 0 && r.sku && !(r.lot || '').trim())
+if (noLot.length && !confirm(`No lot # entered for:\n\n${noLot.map(r => r.sku).join('\n')}\n\nEvery shipment line should carry the lot # from its case labels so a recall can trace who received it.\n\nPress Cancel to go back and enter the lot #, or OK to ship without it.`)) { setCoBusy(''); return }
 const offOrder = plan.filter(r => !r.lineId && (Number(r.shippedUnits) || 0) > 0)
 if (offOrder.length && bySku.size > 0) {
 const list = offOrder.map(r => `${r.sku || '(no SKU)'}: ${r.shippedUnits}`).join('\n')
@@ -2124,6 +2146,10 @@ if (!confirm(`These items are not on order ${o?.order_number || ''}:\n\n${list}\
                                     <div className="w-[72px]"><label className={lbl}>Ordered ({r.uom || 'ea'})</label><NumInput value={r.units} onCommit={n => setOrdered(i, n)} className={nf} /></div>
                                     <div className="w-[72px]"><label className={lbl}>Shipped ({r.uom || 'ea'})</label><NumInput value={r.shippedUnits} onCommit={n => setShipped(i, n)} className={`${nf} ${over ? 'border-amber-400 text-amber-700' : ''}`} /></div>
                                     <div className="text-center w-[64px]"><label className={lbl}>Total Cases</label><div className="text-sm font-semibold text-[#1A1D2E] py-1">{r.boxes.length}</div></div>
+                                    <div className="w-[190px]"><label className={lbl}>Lot # (from case labels)</label>
+                                      <input list={`lots-${i}`} value={r.lot || ''} onChange={e => setLotNo(i, e.target.value)} placeholder="e.g. MTSC-SKU-261208" className={`w-full rounded border px-1.5 py-1 text-xs font-mono ${(r.lot || '').trim() ? 'border-gray-300' : 'border-amber-400'}`} />
+                                      <datalist id={`lots-${i}`}>{(lotOpts[String(r.sku || '').toUpperCase()] || []).map(x => <option key={x} value={x} />)}</datalist>
+                                    </div>
                                     <button onClick={() => removeLine(i)} className="ml-auto text-gray-300 hover:text-red-500 text-sm self-start" title="Remove this SKU from the shipment">✕</button>
                                   </div>
                                   <CaseSplit boxes={r.boxes} upc={r.unitsPerCase || 1} uom={r.uom}

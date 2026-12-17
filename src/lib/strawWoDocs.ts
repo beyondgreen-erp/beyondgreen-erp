@@ -238,13 +238,16 @@ export function planLabels(d: StrawPrint): LabelPlan[] {
   return out
 }
 
-export async function buildStrawCaseLabels(d: StrawPrint, onlySku?: string, unitLabel = 'PCS'): Promise<jsPDF> {
+export async function buildStrawCaseLabels(d: StrawPrint, onlySku?: string, unitLabel = 'PCS', lotPrefix: string | null = 'ST'): Promise<jsPDF> {
   const W = 4, H = 6, cx = W / 2, M = 0.18
   const doc = new jsPDF({ unit: 'in', format: [W, H], orientation: 'portrait' })
   const imgs: Record<string, string | null> = {}
   for (const l of d.lines) if (l.gtin_image_url && !(l.gtin_image_url in imgs)) imgs[l.gtin_image_url] = await loadBarcodePng(l.gtin_image_url)
-  // work order labels carry no lot #; the packed date is the day the labels are generated
-  const packedOn = new Date().toLocaleDateString('en-US', { month: '2-digit', day: '2-digit', year: 'numeric' })
+  // the packed date is the day the labels are generated; the lot # is the production lot for that day
+  // (PREFIX-SKU-YYMMDD, the same code the board gives the day's production), so a case traces to its lot
+  const packedDay = new Date()
+  const packedOn = packedDay.toLocaleDateString('en-US', { month: '2-digit', day: '2-digit', year: 'numeric' })
+  const yymmdd = `${String(packedDay.getFullYear()).slice(2)}${String(packedDay.getMonth() + 1).padStart(2, '0')}${String(packedDay.getDate()).padStart(2, '0')}`
   let first = true
   for (const p of planLabels(d)) {
     if (onlySku && p.sku !== onlySku) continue
@@ -299,7 +302,11 @@ export async function buildStrawCaseLabels(d: StrawPrint, onlySku?: string, unit
       doc.setFont('helvetica', 'normal'); doc.setFontSize(7)
       doc.text(uploaded ? 'GTIN' : gen.caption, cx, y, { align: 'center' }); y += 0.2
       doc.setFont('helvetica', 'bold'); doc.setFontSize(9)
-      doc.text(`PACKED: ${packedOn}`, cx, Math.min(y + 0.05, H - 0.2), { align: 'center' })
+      const lotCode = lotPrefix ? `${lotPrefix}-${l.sku}-${yymmdd}` : ''
+      if (lotCode) {
+        doc.setFontSize(10); doc.text(`LOT: ${lotCode}`, cx, Math.min(y + 0.02, H - 0.38), { align: 'center', maxWidth: W - 2 * M })
+        doc.setFontSize(9); doc.text(`PACKED: ${packedOn}`, cx, Math.min(y + 0.2, H - 0.2), { align: 'center' })
+      } else doc.text(`PACKED: ${packedOn}`, cx, Math.min(y + 0.05, H - 0.2), { align: 'center' })
     }
   }
   if (first) { doc.setFontSize(12); doc.text('No cases to label on this work order.', cx, 1, { align: 'center' }) }
