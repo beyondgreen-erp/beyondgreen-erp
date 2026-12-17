@@ -1052,6 +1052,9 @@ function EditPanel({
   }, [open, editing, portalConnected, form.customer_id, setForm])
   const [skuDropdown, setSkuDropdown] = useState<number | null>(null)
   const [skuQ, setSkuQ] = useState('')
+  // Order details and line items live on separate tabs so the items get the full width.
+  const [tab, setTab] = useState<'details' | 'items'>('details')
+  useEffect(() => { if (open) setTab('details') }, [open, editing?.id])
 
   // BOM gate: which SKUs on this order are finished goods, and which of those already have a BOM.
   // Loaded when the panel opens and refreshed whenever a BOM is saved from here.
@@ -1308,7 +1311,7 @@ function EditPanel({
         className={`fixed inset-0 z-50 flex items-start justify-center overflow-y-auto p-4 transition-opacity duration-200 ${open ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
         style={{ background: 'rgba(26,32,53,0.48)', backdropFilter: 'blur(3px)' }}>
       <div onClick={e => e.stopPropagation()}
-        className={`relative w-full max-w-[660px] my-4 bg-white rounded-2xl shadow-2xl flex flex-col overflow-hidden transition-all duration-200 ${open ? 'opacity-100 translate-y-0 scale-100' : 'opacity-0 translate-y-3 scale-95 pointer-events-none'}`}
+        className={`relative w-full ${tab === 'items' ? 'max-w-[1080px]' : 'max-w-[660px]'} my-4 bg-white rounded-2xl shadow-2xl flex flex-col overflow-hidden transition-all duration-200 ${open ? 'opacity-100 translate-y-0 scale-100' : 'opacity-0 translate-y-3 scale-95 pointer-events-none'}`}
         style={{ maxHeight: 'calc(100vh - 32px)' }}>
         <div className="mon-modal-head shrink-0">
           <div className="min-w-0">
@@ -1322,6 +1325,22 @@ function EditPanel({
           </div>
         </div>
 
+        <div className="shrink-0 flex items-end gap-1 px-6 pt-3 border-b border-[#E4E6EE] bg-white">
+          {([['details', 'Order details'], ['items', 'Line items']] as const).map(([k, label]) => {
+            const n = editLines.filter(l => (l.sku || l.description || '').trim()).length
+            const warn = k === 'items' && (linesMissingBom.length > 0 || editLines.some(l => lineHasNoRoute(l.sku)))
+            return (
+              <button key={k} type="button" onClick={() => setTab(k)}
+                className={`relative -mb-px px-4 py-2.5 text-sm font-semibold border-b-2 transition-colors inline-flex items-center gap-2 ${tab === k ? 'border-[#037f4c] text-[#037f4c]' : 'border-transparent text-gray-500 hover:text-gray-800'}`}>
+                {label}
+                {k === 'items' && <span className={`text-[11px] font-bold rounded-full px-2 py-0.5 ${tab === k ? 'bg-[#E4F7EE] text-[#037f4c]' : 'bg-[#EEF0F4] text-gray-500'}`}>{n}</span>}
+                {warn && <span className="w-2 h-2 rounded-full bg-red-500" title="A line needs attention" />}
+              </button>
+            )
+          })}
+          {tab === 'items' && <span className="ml-auto pb-2.5 text-xs text-gray-500">Order total <b className="text-[#1A1D2E]">{'$' + linesTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b></span>}
+        </div>
+
         <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
           {draftAvail && (
             <div className="flex items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800">
@@ -1332,6 +1351,7 @@ function EditPanel({
               </span>
             </div>
           )}
+          {tab === 'details' && (<>
           <PortalOrderBanner
             customerId={form.customer_id}
             portals={portals}
@@ -1666,8 +1686,42 @@ function EditPanel({
             <label className="block text-xs text-gray-400 mb-1.5">Additional Comments</label>
             <textarea rows={2} value={form.additional_comments} onChange={e => setForm(p => ({ ...p, additional_comments: e.target.value }))} className={inp + ' resize-none'}/>
           </div>
+          {editing && <OrderShipmentLog orderId={editing.id} currentUserEmail={userEmail} />}
 
+          {editing && (
+            <div className="pt-4 border-t border-[#E4E6EE]">
+              <Comments recordType="sales_order" recordId={editing.id} currentUserEmail={userEmail} title="Comments & @mentions" />
+              <ItemHistory recordId={editing.id} recordType="sales_order" />
+            </div>
+          )}
+          {editing && (
+            <div className="pt-4 border-t border-[#E4E6EE]">
+              <p className="text-xs font-semibold uppercase tracking-wide text-gray-400 mb-3">Documents</p>
+              <div className="space-y-4">
+                {[
+                  { rt: 'sales_order_po_copy', label: 'Customer PO' },
+                  { rt: 'sales_order_so_copy', label: 'Sales Order copy' },
+                  { rt: 'sales_order_artwork', label: 'Artwork files' },
+                  { rt: 'sales_order_other', label: 'Other documents' },
+                ].map(d => (
+                  <div key={d.rt}>
+                    <label className="block text-[11px] font-medium text-gray-500 mb-1">{d.label}</label>
+                    <FileUpload supabase={sb} recordType={d.rt} recordId={editing.id} currentUserEmail={userEmail} />
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+          {editing && (
+            <div className="pt-4 border-t border-[#E4E6EE]">
+              <CustomerProofPanel supabase={sb} orderId={editing.id} defaultEmail={form.customer_email} defaultTitle={form.notes} />
+            </div>
+          )}
+          {editing && <VersionHistory orderId={editing.id} />}
+          {form.customer_id && <div className="pt-3"><LastInvoice customerId={form.customer_id} /></div>}
+          </>)}
           {/* Line Items */}
+          {tab === 'items' && (
           <div>
             <div className="flex items-center justify-between mb-3 flex-wrap gap-1.5">
               <p className="text-xs font-semibold uppercase tracking-wider">Line Items</p>
@@ -1688,9 +1742,9 @@ function EditPanel({
                 {BOM_GATE === 'warn' && <span className="text-red-500"> &#8212; you can still save, but it will ask first.</span>}
               </div>
             )}
-            <div className="space-y-2">
+            <div className="space-y-3">
               {editLines.map((line, i) => (
-                <div key={line._key} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); reorderLine(line._key) }} className={`rounded-lg p-3 border space-y-2 ${line.sku_flagged ? 'border-amber-500/30 bg-amber-950/10' : 'border-[#E4E6EE] bg-[#F9FAFB]/30'}`}>
+                <div key={line._key} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); reorderLine(line._key) }} className={`rounded-xl p-4 border space-y-3 shadow-[0_1px_2px_rgba(16,24,40,0.04)] ${line.sku_flagged ? 'border-amber-400/50 bg-amber-50/40' : 'border-[#E4E6EE] bg-white'}`}>
                   <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
                     <span draggable onDragStart={e => { e.dataTransfer.setData('text/plain', line._key); e.dataTransfer.effectAllowed = 'move'; dragLineKey.current = line._key }} onDragEnd={() => { setTimeout(() => { dragLineKey.current = null }, 0) }} className="text-gray-400 cursor-grab active:cursor-grabbing select-none shrink-0 text-xs" title="Drag to reorder line">&#8942;&#8942;</span>
                     <span className="text-xs text-gray-600 w-4 shrink-0">{i + 1}</span>
@@ -1762,45 +1816,39 @@ function EditPanel({
                       </button>
                     </div>
                   )}
-                  <div className="grid grid-cols-4 gap-2 items-start">
-                    {([['quantity','Qty'],['completed_qty','Done']] as const).map(([key, label]) => (
-                      <input key={key} value={(line as any)[key]} onChange={e => updateLine(line._key, { [key]: e.target.value, ...(key === 'quantity' ? { partial_ack: false } : {}) })}
-                        placeholder={label} className="bg-white border border-[#E4E6EE] text-[#1A1D2E] placeholder-[#9CA3AF] rounded px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-blue-500 transition"/>
+                  <div className="grid grid-cols-2 md:grid-cols-12 gap-3 items-start">
+                    {([['quantity','Qty ordered'],['completed_qty','Qty done']] as const).map(([key, label]) => (
+                      <label key={key} className="md:col-span-2 block"><span className="block text-[11px] font-medium text-gray-500 mb-1">{label}</span>
+                        <input value={(line as any)[key]} onChange={e => updateLine(line._key, { [key]: e.target.value, ...(key === 'quantity' ? { partial_ack: false } : {}) })}
+                          placeholder={label} className="w-full bg-white border border-[#E4E6EE] text-[#1A1D2E] placeholder-[#9CA3AF] rounded-md px-2.5 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 transition"/></label>
                     ))}
-                    <input value={line.packaging} onChange={e => updateLine(line._key, { packaging: e.target.value })}
-                      placeholder="Packaging" className="col-span-2 bg-white border border-[#E4E6EE] text-[#1A1D2E] placeholder-[#9CA3AF] rounded px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-blue-500 transition"/>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2 items-start">
-                    <UomCell line={line} prod={products.find(p => p.id === line.product_id) ?? products.find(p => p.sku === line.sku)}
-                      onChange={patch => updateLine(line._key, patch)} />
-                  </div>
-                  <div className="grid grid-cols-2 gap-2 items-center">
-                    <div className="relative">
-                      <span className="absolute left-2 top-1/2 -translate-y-1/2 text-xs text-gray-400 pointer-events-none">$</span>
+                    <div className="col-span-2 md:col-span-3"><span className="block text-[11px] font-medium text-gray-500 mb-1">Unit of measure</span>
+                      <UomCell line={line} prod={products.find(p => p.id === line.product_id) ?? products.find(p => p.sku === line.sku)}
+                        onChange={patch => updateLine(line._key, patch)} /></div>
+                    <label className="md:col-span-2 block"><span className="block text-[11px] font-medium text-gray-500 mb-1">Unit price</span>
+                      <span className="relative block"><span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-sm text-gray-400 pointer-events-none">$</span>
                       <input value={line.unit_price} onChange={e => updateLine(line._key, { unit_price: e.target.value })} inputMode="decimal"
-                        placeholder="Unit price" className="w-full bg-white border border-[#E4E6EE] text-[#1A1D2E] placeholder-[#9CA3AF] rounded pl-5 pr-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-blue-500 transition"/>
-                    </div>
-                    <div className="text-right text-xs text-gray-500 pr-1">
-                      Line total: <span className="font-semibold text-[#1A1D2E]">{(() => { const q = parseFloat(line.quantity) || 0; const u = parseMoney(line.unit_price) || 0; return u ? '$' + (q * u).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '—'; })()}</span>
-                    </div>
+                        placeholder="0.00" className="w-full bg-white border border-[#E4E6EE] text-[#1A1D2E] placeholder-[#9CA3AF] rounded-md px-2.5 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 transition !pl-6"/></span></label>
+                    <div className="md:col-span-3 text-right"><span className="block text-[11px] font-medium text-gray-500 mb-1">Line total</span>
+                      <span className="block py-2 text-base font-bold text-[#1A1D2E]">{(() => { const q = parseFloat(line.quantity) || 0; const u = parseMoney(line.unit_price) || 0; return u ? '$' + (q * u).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '—'; })()}</span></div>
                   </div>
                   {line.sku && <PriceHint sku={line.sku} />}
-                  <div className="grid grid-cols-2 gap-2">
-                    <select value={line.production_status} onChange={e => updateLine(line._key, { production_status: e.target.value })}
-                      title="Status the client sees for this item in the portal"
-                      className="bg-white border border-[#E4E6EE] text-[#1A1D2E] rounded px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-blue-500 transition">
-                      <option value="">Item status: Auto</option>
-                      {line.production_status && !(LINE_STATUSES as readonly string[]).includes(line.production_status) && <option value={line.production_status}>{line.production_status}</option>}
-                      {LINE_STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
-                    </select>
-                    <input value={line.added_details} onChange={e => updateLine(line._key, { added_details: e.target.value })}
-                      placeholder="Details / Specs" className="bg-white border border-[#E4E6EE] text-[#1A1D2E] placeholder-[#9CA3AF] rounded px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-blue-500 transition"/>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <input value={line.our_part_number} onChange={e => updateLine(line._key, { our_part_number: e.target.value })}
-                      placeholder="Our Part #" className="bg-white border border-[#E4E6EE] text-[#1A1D2E] placeholder-[#9CA3AF] rounded px-2 py-1.5 text-xs font-mono focus:outline-none focus:ring-1 focus:ring-blue-500 transition"/>
-                    <input value={line.supplier_part_number} onChange={e => updateLine(line._key, { supplier_part_number: e.target.value })}
-                      placeholder="Supplier Part #" className="bg-white border border-[#E4E6EE] text-[#1A1D2E] placeholder-[#9CA3AF] rounded px-2 py-1.5 text-xs font-mono focus:outline-none focus:ring-1 focus:ring-blue-500 transition"/>
+                  <div className="grid grid-cols-2 md:grid-cols-12 gap-3 items-start">
+                    <label className="md:col-span-3 block"><span className="block text-[11px] font-medium text-gray-500 mb-1">Item status (portal)</span>
+                      <select value={line.production_status} onChange={e => updateLine(line._key, { production_status: e.target.value })}
+                        title="Status the client sees for this item in the portal" className="w-full bg-white border border-[#E4E6EE] text-[#1A1D2E] placeholder-[#9CA3AF] rounded-md px-2.5 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 transition">
+                        <option value="">Auto</option>
+                        {line.production_status && !(LINE_STATUSES as readonly string[]).includes(line.production_status) && <option value={line.production_status}>{line.production_status}</option>}
+                        {LINE_STATUSES.map(st => <option key={st} value={st}>{st}</option>)}
+                      </select></label>
+                    <label className="md:col-span-3 block"><span className="block text-[11px] font-medium text-gray-500 mb-1">Packaging</span>
+                      <input value={line.packaging} onChange={e => updateLine(line._key, { packaging: e.target.value })} placeholder="Packaging" className="w-full bg-white border border-[#E4E6EE] text-[#1A1D2E] placeholder-[#9CA3AF] rounded-md px-2.5 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 transition"/></label>
+                    <label className="col-span-2 md:col-span-6 block"><span className="block text-[11px] font-medium text-gray-500 mb-1">Details / specs</span>
+                      <input value={line.added_details} onChange={e => updateLine(line._key, { added_details: e.target.value })} placeholder="Details / Specs" className="w-full bg-white border border-[#E4E6EE] text-[#1A1D2E] placeholder-[#9CA3AF] rounded-md px-2.5 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 transition"/></label>
+                    <label className="md:col-span-3 block"><span className="block text-[11px] font-medium text-gray-500 mb-1">Our part #</span>
+                      <input value={line.our_part_number} onChange={e => updateLine(line._key, { our_part_number: e.target.value })} placeholder="Our Part #" className="w-full bg-white border border-[#E4E6EE] text-[#1A1D2E] placeholder-[#9CA3AF] rounded-md px-2.5 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 transition font-mono"/></label>
+                    <label className="md:col-span-3 block"><span className="block text-[11px] font-medium text-gray-500 mb-1">Supplier part #</span>
+                      <input value={line.supplier_part_number} onChange={e => updateLine(line._key, { supplier_part_number: e.target.value })} placeholder="Supplier Part #" className="w-full bg-white border border-[#E4E6EE] text-[#1A1D2E] placeholder-[#9CA3AF] rounded-md px-2.5 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 transition font-mono"/></label>
                   </div>
                 </div>
               ))}
@@ -1809,40 +1857,7 @@ function EditPanel({
               )}
             </div>
           </div>
-
-          {editing && <OrderShipmentLog orderId={editing.id} currentUserEmail={userEmail} />}
-
-          {editing && (
-            <div className="pt-4 border-t border-[#E4E6EE]">
-              <Comments recordType="sales_order" recordId={editing.id} currentUserEmail={userEmail} title="Comments & @mentions" />
-              <ItemHistory recordId={editing.id} recordType="sales_order" />
-            </div>
           )}
-          {editing && (
-            <div className="pt-4 border-t border-[#E4E6EE]">
-              <p className="text-xs font-semibold uppercase tracking-wide text-gray-400 mb-3">Documents</p>
-              <div className="space-y-4">
-                {[
-                  { rt: 'sales_order_po_copy', label: 'Customer PO' },
-                  { rt: 'sales_order_so_copy', label: 'Sales Order copy' },
-                  { rt: 'sales_order_artwork', label: 'Artwork files' },
-                  { rt: 'sales_order_other', label: 'Other documents' },
-                ].map(d => (
-                  <div key={d.rt}>
-                    <label className="block text-[11px] font-medium text-gray-500 mb-1">{d.label}</label>
-                    <FileUpload supabase={sb} recordType={d.rt} recordId={editing.id} currentUserEmail={userEmail} />
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-          {editing && (
-            <div className="pt-4 border-t border-[#E4E6EE]">
-              <CustomerProofPanel supabase={sb} orderId={editing.id} defaultEmail={form.customer_email} defaultTitle={form.notes} />
-            </div>
-          )}
-          {editing && <VersionHistory orderId={editing.id} />}
-          {form.customer_id && <div className="pt-3"><LastInvoice customerId={form.customer_id} /></div>}
         </div>
 
         <div className="shrink-0 px-4 sm:px-6 py-4 border-t border-[#E4E6EE] space-y-3">
