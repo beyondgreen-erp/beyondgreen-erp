@@ -1742,12 +1742,12 @@ function EditPanel({
                 {BOM_GATE === 'warn' && <span className="text-red-500"> &#8212; you can still save, but it will ask first.</span>}
               </div>
             )}
-            <div className="space-y-3">
+            <div className="space-y-6">
               {editLines.map((line, i) => (
-                <div key={line._key} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); reorderLine(line._key) }} className={`rounded-xl p-4 border space-y-3 shadow-[0_1px_2px_rgba(16,24,40,0.04)] ${line.sku_flagged ? 'border-amber-400/50 bg-amber-50/40' : 'border-[#E4E6EE] bg-white'}`}>
-                  <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                <div key={line._key} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); reorderLine(line._key) }} className={`rounded-xl border overflow-hidden shadow-[0_2px_6px_rgba(16,24,40,0.08)] border-l-[6px] ${line.sku_flagged ? 'border-amber-300 border-l-amber-500 bg-amber-50/40' : 'border-[#DCE3EA] border-l-[#037f4c] bg-white'}`}>
+                  <div className={`flex flex-wrap sm:flex-nowrap items-center gap-2 px-4 py-3 border-b ${line.sku_flagged ? 'bg-amber-100/60 border-amber-200' : 'bg-[#EEF6F1] border-[#D5E8DC]'}`}>
                     <span draggable onDragStart={e => { e.dataTransfer.setData('text/plain', line._key); e.dataTransfer.effectAllowed = 'move'; dragLineKey.current = line._key }} onDragEnd={() => { setTimeout(() => { dragLineKey.current = null }, 0) }} className="text-gray-400 cursor-grab active:cursor-grabbing select-none shrink-0 text-xs" title="Drag to reorder line">&#8942;&#8942;</span>
-                    <span className="text-xs text-gray-600 w-4 shrink-0">{i + 1}</span>
+                    <span className="shrink-0 text-[11px] font-bold uppercase tracking-wide text-white rounded-md px-2 py-1" style={{ background: '#037f4c' }}>Item {i + 1}</span>
                     {/* SKU with typeahead */}
                     <div className="relative flex-1 min-w-[45%] sm:min-w-0">
                       <input value={skuDropdown === i ? skuQ : (line.sku || '')}
@@ -1796,6 +1796,7 @@ function EditPanel({
                       <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12"/></svg>
                     </button>
                   </div>
+                  <div className="p-4 space-y-3">
                   {lineHasNoRoute(line.sku) && (
                     <div className="flex items-center gap-2 rounded-md px-2 py-1.5 bg-red-50 border border-red-200">
                       <span className="text-red-600 text-xs shrink-0" aria-hidden>&#9888;</span>
@@ -1849,6 +1850,7 @@ function EditPanel({
                       <input value={line.our_part_number} onChange={e => updateLine(line._key, { our_part_number: e.target.value })} placeholder="Our Part #" className="w-full bg-white border border-[#E4E6EE] text-[#1A1D2E] placeholder-[#9CA3AF] rounded-md px-2.5 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 transition font-mono"/></label>
                     <label className="md:col-span-3 block"><span className="block text-[11px] font-medium text-gray-500 mb-1">Supplier part #</span>
                       <input value={line.supplier_part_number} onChange={e => updateLine(line._key, { supplier_part_number: e.target.value })} placeholder="Supplier Part #" className="w-full bg-white border border-[#E4E6EE] text-[#1A1D2E] placeholder-[#9CA3AF] rounded-md px-2.5 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 transition font-mono"/></label>
+                  </div>
                   </div>
                 </div>
               ))}
