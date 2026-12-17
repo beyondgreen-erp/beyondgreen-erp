@@ -5,6 +5,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createSupabaseBrowserClient } from '@/lib/supabase'
 
+// Save a file instead of opening it: the signed link already asks the browser to download.
+function saveUrl(url: string) { const a = document.createElement('a'); a.href = url; a.rel = 'noreferrer'; document.body.appendChild(a); a.click(); a.remove() }
+function dlName(name: string, path: string): string {
+  const ext = (/\.([A-Za-z0-9]{1,8})$/.exec(String(path || '')) || [])[1]
+  const base = String(name || 'file').replace(/[\\/:*?"<>|]+/g, '_').trim() || 'file'
+  return ext && !base.toLowerCase().endsWith('.' + ext.toLowerCase()) ? `${base}.${ext}` : base
+}
+
 const GREEN = '#037f4c'
 const fmt = (d: string | null) => d ? new Date(d).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—'
 const fmtDay = (d: string | null) => d ? new Date(d.length === 10 ? d + 'T12:00:00' : d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—'
@@ -228,6 +236,7 @@ function Orders({ sb, toast }: { sb: Sb; toast: (m: string) => void }) {
     toast(ok ? 'Declined and client notified.' : (data.error || 'Could not decline.')); if (ok) load()
   }
   async function openPo(path: string) { const { data } = await sb.storage.from('erp-files').createSignedUrl(path, 600); if (data?.signedUrl) window.open(data.signedUrl, '_blank') }
+  async function downloadPo(r: any) { const n = dlName(r.po_file_name || `PO ${r.request_number}`, r.po_storage_path); const { data } = await sb.storage.from('erp-files').createSignedUrl(r.po_storage_path, 600, { download: n }); if (data?.signedUrl) saveUrl(data.signedUrl); else toast('Could not download the file.') }
   return (
     <div className="space-y-3">
       <div className="flex gap-2">{(['Submitted', 'all'] as const).map(f => <button key={f} onClick={() => setFilter(f)} className={`text-xs font-semibold rounded-lg px-3 py-1.5 ${filter === f ? 'text-white' : 'bg-white border border-[#E4E6EE] text-gray-500'}`} style={filter === f ? { background: GREEN } : {}}>{f === 'Submitted' ? 'To process' : 'All'}</button>)}</div>
@@ -241,6 +250,7 @@ function Orders({ sb, toast }: { sb: Sb; toast: (m: string) => void }) {
             </div>
             <div className="flex gap-2">
               {r.po_storage_path && <button onClick={() => openPo(r.po_storage_path)} className="text-xs font-semibold rounded-lg px-3 py-1.5 border border-[#E4E6EE]" style={{ color: GREEN }}> Open PO</button>}
+              {r.po_storage_path && <button onClick={() => downloadPo(r)} className="text-xs font-semibold rounded-lg px-3 py-1.5 border border-[#E4E6EE]" style={{ color: GREEN }}>Download PO</button>}
               {r.status === 'Submitted' && <><button disabled={busy === r.id} onClick={() => decline(r)} className="text-xs font-semibold rounded-lg px-3 py-1.5 border border-[#E4E6EE] text-gray-500">Decline</button>
                 <button disabled={busy === r.id} onClick={() => convert(r)} className="text-xs font-semibold rounded-lg px-3 py-1.5 text-white" style={{ background: GREEN }}>{busy === r.id ? 'Creating…' : 'Create sales order'}</button></>}
               {r.sales_order_id && <a href={`/sales/orders?item=${r.sales_order_id}`} className="text-xs font-semibold rounded-lg px-3 py-1.5 border border-[#E4E6EE]" style={{ color: GREEN }}>Open SO</a>}
@@ -332,6 +342,11 @@ function Docs({ sb, toast, me }: { sb: Sb; toast: (m: string) => void; me: strin
     const { data } = await sb.storage.from('erp-files').createSignedUrl(d.storage_path, 600)
     if (data?.signedUrl) window.open(data.signedUrl, '_blank'); else toast('Could not open the file.')
   }
+  async function download(d: any) {
+    if (d.url) { window.open(d.url, '_blank'); return }
+    const { data } = await sb.storage.from('erp-files').createSignedUrl(d.storage_path, 600, { download: dlName(d.name, d.storage_path) })
+    if (data?.signedUrl) saveUrl(data.signedUrl); else toast('Could not download the file.')
+  }
   const shown = rows.filter(r => !filter || r.customer_id === filter)
   return (
     <div className="space-y-3">
@@ -357,6 +372,7 @@ function Docs({ sb, toast, me }: { sb: Sb; toast: (m: string) => void; me: strin
               <p className="text-[11px] text-gray-400">{labelOf(d.customer_id)} · {d.uploaded_by_client ? <span className="text-amber-600 font-semibold">uploaded by client</span> : 'shared by us'} · {d.category}{d.description ? ' · ' + d.description : ''}</p>
             </div>
             <button onClick={() => open(d)} className="text-xs font-semibold hover:underline" style={{ color: GREEN }}>Open</button>
+            <button onClick={() => download(d)} className="text-xs font-semibold hover:underline" style={{ color: GREEN }}>Download</button>
             <button onClick={() => toggle(d)} className="text-xs font-semibold text-gray-500 hover:underline">{d.is_active ? 'Hide' : 'Show'}</button>
           </div>
         ))}

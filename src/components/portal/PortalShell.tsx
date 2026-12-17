@@ -6,6 +6,7 @@
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { createContext, useCallback, useContext, useEffect, useState } from 'react'
+import NdaSign from '@/components/portal/NdaSign'
 
 export const GREEN = '#037f4c'
 export const INK = '#1A1D2E'
@@ -154,6 +155,13 @@ export function PortalFrame({ company, userName, userEmail, children }: { compan
   // Any page can open the message drawer with window.dispatchEvent(new Event('portal:message')).
   useEffect(() => { const h = () => setMsgOpen(true); window.addEventListener('portal:message', h); return () => window.removeEventListener('portal:message', h) }, [])
   async function logout() { await fetch('/api/portal/logout', { method: 'POST' }).catch(() => {}); window.location.href = '/portal' }
+  // First sign-in: the NDA has to be signed before the portal opens.
+  const [nda, setNda] = useState<'check' | 'sign' | 'ok'>('check')
+  useEffect(() => {
+    fetch('/api/portal/self/nda-status', { cache: 'no-store' }).then(r => r.ok ? r.json() : { required: false }).then(j => setNda(j?.required ? 'sign' : 'ok')).catch(() => setNda('ok'))
+  }, [])
+  if (nda === 'check') return <div className="min-h-screen grid place-items-center text-gray-400 bg-[#F6F7F9]">Loading…</div>
+  if (nda === 'sign') return <NdaSign onDone={() => { window.location.href = '/portal' }} />
   const side = (
     <div className="flex flex-col h-full">
       <div className="px-5 pt-5 pb-4">
