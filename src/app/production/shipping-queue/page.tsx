@@ -1522,17 +1522,23 @@ await sb.from('shipments').update({ app_billed: false, status: (extra.status as 
           let pid = r.productId
           let prod: any = null
           if (pid) {
-            const { data } = await sb.from('products').select('id, on_hand_qty, unit_of_measure, packs_per_case, case_qty').eq('id', pid).maybeSingle()
+            const { data } = await sb.from('products').select('id, on_hand_qty, unit_of_measure, packs_per_case, case_qty, pieces_per_pack').eq('id', pid).maybeSingle()
             prod = data
           } else {
-            const { data: pf } = await sb.from('products').select('id, on_hand_qty, unit_of_measure, packs_per_case, case_qty').ilike('sku', r.sku).limit(1)
+            const { data: pf } = await sb.from('products').select('id, on_hand_qty, unit_of_measure, packs_per_case, case_qty, pieces_per_pack').ilike('sku', r.sku).limit(1)
             prod = (pf?.[0] as any) ?? null
             pid = prod?.id ?? null
           }
           // A line shipped as "1 CASE" must take a whole case of packs off the shelf, not one
           // pack. Without this conversion on-hand drifts upward on every case shipment.
           const isCaseUom = (u?: string | null) => ['case','cases','cs'].includes(String(u ?? '').trim().toLowerCase())
-          const perCase = Number(prod?.packs_per_case || prod?.case_qty || 0) || 1
+          // How many stock units are in one case depends on the unit stock is kept in:
+          // stock in packs -> packs per case; stock in pieces/each -> pieces per case
+          // (case_qty, or packs per case x pieces per pack). Cups are stocked in pieces with
+          // 20 packs of 25 = 500 per case, so a case must take 500 off, not 20.
+          const isPackUom = (u?: string | null) => ['pack','packs','pk','pks','pkg','sleeve','sleeves'].includes(String(u ?? '').trim().toLowerCase())
+          const ppc = Number(prod?.packs_per_case || 0), cq = Number(prod?.case_qty || 0), ppp = Number(prod?.pieces_per_pack || 0)
+          const perCase = (isPackUom(prod?.unit_of_measure) ? (ppc || (cq && ppp ? cq / ppp : 0)) : (cq || (ppc && ppp ? ppc * ppp : 0) || ppc)) || 1
           const needsConv = isCaseUom(r.uom) && !isCaseUom(prod?.unit_of_measure)
           const stockQty = needsConv ? qty * perCase : qty
           const stockUom = needsConv ? (prod?.unit_of_measure ?? null) : (r.uom || null)
