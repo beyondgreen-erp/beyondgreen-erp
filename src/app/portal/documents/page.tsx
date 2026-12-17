@@ -20,7 +20,10 @@ function List({ title, sub, rows, empty }: { title: string; sub: string; rows: a
                 <p className="text-sm font-semibold truncate" style={{ color: INK }}>{d.name}</p>
                 <p className="text-xs text-gray-500">{[d.category, d.description, day(d.date)].filter(Boolean).join(' · ')}</p>
               </div>
-              {d.url ? <a href={d.url} target="_blank" rel="noreferrer" className="shrink-0 text-sm font-semibold" style={{ color: GREEN }}>Open</a> : <span className="text-xs text-gray-400">Unavailable</span>}
+              {d.url ? <div className="shrink-0 flex items-center gap-2">
+                <a href={d.url} target="_blank" rel="noreferrer" className="text-sm font-semibold rounded-lg px-3 py-1.5 border border-[#E4E6EE] hover:bg-gray-50" style={{ color: GREEN }}>Open</a>
+                <a href={d.download || d.url} download className="text-sm font-semibold rounded-lg px-3 py-1.5 text-white hover:opacity-95" style={{ background: GREEN }}>Download</a>
+              </div> : <span className="text-xs text-gray-400">Unavailable</span>}
             </div>
           ))}
         </div>
