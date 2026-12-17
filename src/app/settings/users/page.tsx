@@ -16,6 +16,7 @@ interface Profile {
   department: string | null
   phone: string | null
   job_title: string | null
+  ui_language?: string | null
   avatar_color: string
   avatar_initials: string | null
   is_admin: boolean
@@ -56,7 +57,7 @@ export default function UsersPage() {
   const [presence, setPresence] = useState<Record<string, Presence>>({})
   const [loading, setLoading] = useState(true)
   const [editing, setEditing] = useState<Profile | null>(null)
-  const [editForm, setEditForm] = useState({ first_name: '', last_name: '', phone: '', job_title: '', role: '', department: '' })
+  const [editForm, setEditForm] = useState({ first_name: '', last_name: '', phone: '', job_title: '', role: '', department: '', ui_language: 'en' })
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState<{ ok: boolean; msg: string } | null>(null)
   const [meId, setMeId] = useState<string | null>(null)
@@ -160,6 +161,7 @@ export default function UsersPage() {
       job_title: p.job_title ?? '',
       role: p.role,
       department: p.department ?? '',
+      ui_language: p.ui_language || 'en',
     })
     setPw(''); setPwShow(false)
     setNotice(null)
@@ -176,6 +178,7 @@ export default function UsersPage() {
       job_title: editForm.job_title || null,
       role: editForm.role,
       department: editForm.department || null,
+      ui_language: editForm.ui_language || 'en',
       avatar_initials: initials,
       is_admin: editForm.role === 'Admin',
       updated_at: new Date().toISOString(),
@@ -365,6 +368,13 @@ export default function UsersPage() {
                 <select value={editForm.department} onChange={e => setEditForm(p => ({ ...p, department: e.target.value }))} className={inp + ' cursor-pointer'}>
                   <option value="">— None —</option>
                   {DEPARTMENTS.map(d => <option key={d} value={d}>{d}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs text-gray-400 mb-1.5">Screen language</label>
+                <select data-no-translate value={editForm.ui_language} onChange={e => setEditForm(p => ({ ...p, ui_language: e.target.value }))} className={inp + ' cursor-pointer'}>
+                  <option value="en">English</option>
+                  <option value="es">Español (English)</option>
                 </select>
               </div>
             </div>

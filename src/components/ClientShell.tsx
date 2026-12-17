@@ -1,4 +1,5 @@
 'use client'
+import SpanishUI from './SpanishUI'
 import { usePathname, useRouter } from 'next/navigation'
 import { useEffect, useState } from 'react'
 import TopNav from './TopNav'
@@ -141,6 +142,7 @@ export default function ClientShell({ children }: { children: React.ReactNode })
       <ToastProvider>
         <AuthWatcher />
         <UpdateWatcher />
+        <SpanishUI />
         <div className="min-h-screen flex flex-col" style={{ background: '#F5F6FA' }}>
           <div className="flex items-center justify-between px-4 sm:px-6 py-3 bg-white border-b border-[#E3E7EE]">
             <div className="flex items-center gap-2"><span className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-white font-bold" style={{ background: '#0F7A4E' }}>bG</span><span className="font-bold text-[#1A1D2E]">beyondGREEN ERP</span></div>
@@ -201,6 +203,7 @@ export default function ClientShell({ children }: { children: React.ReactNode })
       </div>
 
       <ChatLauncher />
+      <SpanishUI />
       <ChatAlerts />
       <MoneyGuard />
       <PresenceTracker />
