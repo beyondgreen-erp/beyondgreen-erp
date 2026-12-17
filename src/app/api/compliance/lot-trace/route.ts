@@ -20,6 +20,8 @@ export async function GET(req: NextRequest) {
     const { data: lotRows } = await sb.from('lot_codes').select('*').ilike('lot_number', q).limit(1)
     let lot: any = lotRows?.[0] || null
     const { data: wpeExact } = await sb.from('walmart_production_entries').select('id,production_date,sku,qty,lot_number,entered_by,work_order_id,voided_at').ilike('lot_number', q).is('voided_at', null)
+    // production boards (Cutlery, Bags, Molding): daily entries carry the lot and the material lots used
+    const { data: pbExact } = await sb.from('pb_production_entries').select('id,production_date,sku,qty,lot_number,entered_by,work_order_id,input_lots,voided_at').ilike('lot_number', q).is('voided_at', null)
     if (!lot && wpeExact?.length) {
       const first = wpeExact.reduce((a: any, b: any) => (String(a.production_date) < String(b.production_date) ? a : b))
       lot = { lot_number: first.lot_number, sku: first.sku, produced_date: first.production_date, qty_produced: wpeExact.reduce((a: number, r: any) => a + (Number(r.qty) || 0), 0), qty_remaining: null, lot_type: 'Finished Goods', work_order_id: first.work_order_id }
@@ -36,7 +38,7 @@ export async function GET(req: NextRequest) {
     const until = produced ? new Date(new Date(produced).getTime() + windowDays * 86400000).toISOString().slice(0, 10) : null
 
     // 2) production detail
-    const production = (wpeExact || []).map((r: any) => ({ date: r.production_date, qty: Number(r.qty) || 0, by: r.entered_by, work_order_id: r.work_order_id }))
+    const production = [...(wpeExact || []), ...(pbExact || [])].map((r: any) => ({ date: r.production_date, qty: Number(r.qty) || 0, by: r.entered_by, work_order_id: r.work_order_id }))
     let workOrder: any = null
     if (lot.work_order_id) {
       const { data: wo } = await sb.from('work_orders').select('*').eq('id', lot.work_order_id).maybeSingle()
@@ -44,12 +46,30 @@ export async function GET(req: NextRequest) {
     }
 
     // 3) backward: raw material lots
-    let inputLots: string[] = []
-    try { inputLots = (Array.isArray(lot.input_lots) ? lot.input_lots : JSON.parse(lot.input_lots || '[]')).map((x: any) => (typeof x === 'string' ? x : x?.lot_number || x?.lot)).filter(Boolean) } catch { inputLots = [] }
+    // input lots: on the lot itself, plus any recorded on its production entries
+    const toList = (v: any): any[] => { try { return Array.isArray(v) ? v : JSON.parse(v || '[]') } catch { return [] } }
+    const inputs: { material: string; lot: string }[] = []
+    for (const x of [...toList(lot.input_lots), ...(pbExact || []).flatMap((e: any) => toList(e.input_lots))]) {
+      const l = String(typeof x === 'string' ? x : x?.lot || x?.lot_number || '').trim()
+      const m = String(typeof x === 'string' ? '' : x?.material || '').trim()
+      if (l && !inputs.some(i => i.lot.toUpperCase() === l.toUpperCase() && i.material.toUpperCase() === m.toUpperCase())) inputs.push({ material: m, lot: l })
+    }
+    const inputLots = Array.from(new Set(inputs.map(i => i.lot)))
     let rawMaterials: any[] = []
     if (inputLots.length) {
+      // Receiving (older log), the Purchasing Receiving Log (batch / lot on each receipt) and our own lots (molded parts)
       const { data: rcv } = await sb.from('receiving').select('lot_number,sku,product_name,supplier,received_date,qty_received,qty_remaining').in('lot_number', inputLots)
-      rawMaterials = rcv || []
+      rawMaterials = (rcv || []).map((r: any) => ({ ...r, source: 'Receiving' }))
+      for (const l of inputLots) {
+        const safe = l.replace(/[%_,()]/g, '')
+        if (!safe) continue
+        const { data: pr } = await sb.from('purchasing_requests').select('name,custom_name,supplier,supplier_pn,po_number,batch_lot,date_received,qty_received').ilike('batch_lot', `%${safe}%`).limit(5)
+        for (const r of pr || []) rawMaterials.push({ lot_number: l, product_name: (r as any).custom_name || (r as any).name, sku: (r as any).supplier_pn, supplier: (r as any).supplier, received_date: (r as any).date_received, qty_received: (r as any).qty_received, po_number: (r as any).po_number, source: 'Purchasing receipt' })
+        if (l.toUpperCase() !== String(lot.lot_number).toUpperCase()) {
+          const { data: own } = await sb.from('lot_codes').select('lot_number,sku,product_name,produced_date,qty_produced').ilike('lot_number', safe).limit(1)
+          for (const r of own || []) rawMaterials.push({ lot_number: (r as any).lot_number, product_name: (r as any).product_name, sku: (r as any).sku, supplier: 'beyondGREEN (made in house)', received_date: (r as any).produced_date, qty_received: (r as any).qty_produced, source: 'Our lot' })
+        }
+      }
     }
 
     // 4) forward: exact lot shipments
@@ -101,13 +121,14 @@ export async function GET(req: NextRequest) {
 
     const gaps: string[] = []
     if (!inputLots.length) gaps.push('No raw material (resin / film) lots are recorded on this lot, so the backward trace stops at production.')
+    else { const found = new Set(rawMaterials.map(r => String(r.lot_number).toUpperCase())); const miss = inputLots.filter(l => !found.has(l.toUpperCase())); if (miss.length) gaps.push(`Material lot(s) ${miss.join(', ')} are recorded on this lot but no receipt or in-house lot with that number was found.`) }
     if (!exact.length) gaps.push('Shipments do not carry this lot number, so the forward trace is estimated from shipments of the same SKU after the lot was made (first in, first out).')
     if (onHand === null) gaps.push('On-hand quantity for this lot is not recorded.')
 
     return NextResponse.json({
       found: true,
       lot: { lot_number: lot.lot_number, sku, product_name: lot.product_name || '', produced_date: produced, lot_type: lot.lot_type || '', machine: lot.machine || workOrder?.machine || '', operator: lot.operator || '', status: lot.status || '', qty_produced: qtyProduced, qty_on_hand: onHand },
-      workOrder, production, rawMaterials, inputLots, exact, exposure: fifo,
+      workOrder, production, rawMaterials, inputLots, inputs, exact, exposure: fifo,
       totals: { qtyProduced, onHand, shippedExact, estimatedShipped, accounted, pct, customers: Array.from(new Set(fifo.filter(e => e.estimatedFromLot > 0 || shippedExact === 0).map(e => e.customer))).length },
       windowDays, gaps,
     })
