@@ -44,10 +44,12 @@ export interface PortalAccount {
   approved_at: string | null
   onboarding: any
   onboarding_submitted_at: string | null
+  nda_signed_at?: string | null
+  nda_waived_at?: string | null
   preview_by?: string | null
 }
 
-const ACCOUNT_COLS = 'id, customer_id, name, company_name, email, phone, title, signup_source, email_verified_at, approved_at, onboarding, onboarding_submitted_at, is_active'
+const ACCOUNT_COLS = 'id, customer_id, name, company_name, email, phone, title, signup_source, email_verified_at, approved_at, onboarding, onboarding_submitted_at, is_active, nda_signed_at, nda_waived_at'
 
 export async function accountFromRequest(req: NextRequest): Promise<PortalAccount | null> {
   const token = req.cookies.get(COOKIE)?.value
@@ -285,8 +287,9 @@ export async function signedUpload(path: string): Promise<{ url: string; path: s
   return { url: (data as any).signedUrl, path }
 }
 
-export async function signedDownload(path: string, seconds = 3600): Promise<string | null> {
-  const { data } = await admin.storage.from(BUCKET).createSignedUrl(path, seconds)
+export async function signedDownload(path: string, seconds = 3600, downloadName?: string): Promise<string | null> {
+  // With downloadName the link saves the file (Content-Disposition: attachment) instead of opening it.
+  const { data } = await admin.storage.from(BUCKET).createSignedUrl(path, seconds, downloadName ? { download: downloadName } : undefined)
   return data?.signedUrl || null
 }
 
