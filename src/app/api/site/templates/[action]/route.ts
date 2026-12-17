@@ -11,7 +11,7 @@ import { STAFF_DOMAINS } from '@/lib/portalServer'
 import {
   admin, cors, str, emailOk, sha, slugify, safeNext, createSession, memberFromReq, publicMember, anonClient,
   sendVerifyEmail, sendResetEmail, announceMember, downloadsLastHour, clientIp, syncKeyOk, buildZip,
-  PDF_BUCKET, THUMB_BUCKET, SITE_PUBLIC, RATE_LIMIT_PER_HOUR, BUSINESS_TYPES, CATEGORY_ORDER,
+  PDF_BUCKET, THUMB_BUCKET, tplLink, RATE_LIMIT_PER_HOUR, BUSINESS_TYPES, CATEGORY_ORDER,
   RATE_LIMIT_PER_DAY, IP_LIMIT_PER_HOUR, PRO_BUCKET, getSettings, shopOn, proAccess, canPro, creditBalance, shopifyCheckout, proCartUrl, shopifySigOk, grantPurchase, SHOP_PUBLIC,
 } from '@/lib/siteTemplates'
 
@@ -75,14 +75,14 @@ export async function GET(req: NextRequest, ctx: Ctx) {
     const t = url.searchParams.get('t') || ''
     const { data: tok } = await admin.from('site_member_tokens').select('*').eq('token_hash', sha(t)).eq('purpose', 'verify').maybeSingle()
     if (!tok || (tok as any).used_at || new Date((tok as any).expires_at).getTime() < Date.now()) {
-      return NextResponse.redirect(`${SITE_PUBLIC}/templates/login?expired=1`, 302)
+      return NextResponse.redirect(tplLink('/templates/login?expired=1'), 302)
     }
     const m: any = tok
     await admin.auth.admin.updateUserById(m.member_id, { email_confirm: true })
     await admin.from('site_member_tokens').update({ used_at: new Date().toISOString() }).eq('token_hash', sha(t))
     await admin.from('site_members').update({ email_verified_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq('id', m.member_id)
     const session = await createSession(m.member_id)
-    return NextResponse.redirect(`${SITE_PUBLIC}/templates/welcome#s=${encodeURIComponent(session)}&next=${encodeURIComponent(safeNext(m.next_path))}`, 302)
+    return NextResponse.redirect(tplLink(`/templates/welcome#s=${encodeURIComponent(session)}&next=${encodeURIComponent(safeNext(m.next_path))}`), 302)
   }
 
   // ── Staff admin (ERP) ──
