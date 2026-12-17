@@ -158,7 +158,9 @@ export function PortalFrame({ company, userName, userEmail, children }: { compan
   // First sign-in: the NDA has to be signed before the portal opens.
   const [nda, setNda] = useState<'check' | 'sign' | 'ok'>('check')
   useEffect(() => {
-    fetch('/api/portal/self/nda-status', { cache: 'no-store' }).then(r => r.ok ? r.json() : { required: false }).then(j => setNda(j?.required ? 'sign' : 'ok')).catch(() => setNda('ok'))
+    // Staff can see the signing screen from a preview with ?nda=preview (read-only, nothing is signed).
+    const force = new URLSearchParams(window.location.search).get('nda') === 'preview'
+    fetch('/api/portal/self/nda-status', { cache: 'no-store' }).then(r => r.ok ? r.json() : { required: false }).then(j => setNda(j?.required || force ? 'sign' : 'ok')).catch(() => setNda('ok'))
   }, [])
   if (nda === 'check') return <div className="min-h-screen grid place-items-center text-gray-400 bg-[#F6F7F9]">Loading…</div>
   if (nda === 'sign') return <NdaSign onDone={() => { window.location.href = '/portal' }} />
