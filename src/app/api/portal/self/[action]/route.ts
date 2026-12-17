@@ -16,6 +16,7 @@ import {
 } from '@/lib/portalBooking'
 import { manualLineStage } from '@/lib/lineStatus'
 import { CATEGORIES, CATALOG_SOURCE, imageUrl } from '@/lib/portalCatalog'
+import { ndaRequired, ndaTemplate, agreementDate, fillParagraphs, sha256, ndaSignedPdf, storeNdaPdf, ndaFileName } from '@/lib/portalNda'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
@@ -28,6 +29,12 @@ const num = (v: any) => { const n = Number(v); return Number.isFinite(n) ? n : 0
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const isUuid = (v: any) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(v || ''))
 const CLOSED_SO = new Set(['Shipped', 'Closed', 'Cancelled', 'Completed', 'Delivered'])
+// File name for a download: the display name, plus the stored file's extension when the name has none.
+function dlName(name: string, path: string): string {
+  const ext = (/\.([A-Za-z0-9]{1,8})$/.exec(String(path || '')) || [])[1]
+  const base = String(name || 'file').replace(/[\\/:*?"<>|]+/g, '_').trim() || 'file'
+  return ext && !base.toLowerCase().endsWith('.' + ext.toLowerCase()) ? `${base}.${ext}` : base
+}
 const fmtDay = (d: string | null) => d ? new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : ''
 
 // Status of one order line as the client sees it. Shipping beats production, production beats the
@@ -285,6 +292,25 @@ export async function GET(req: NextRequest, { params }: { params: { action: stri
   if (!acct) return bad('unauthorized', 401)
   const company = await companyOf(acct)
   const approved = !!acct.approved_at && !!acct.customer_id
+  // First sign-in: the NDA must be signed before anything else in the portal opens.
+  const ndaOpen = !acct.preview_by && !acct.nda_signed_at && !acct.nda_waived_at && await ndaRequired()
+
+  if (action === 'nda-status') return J({ required: ndaOpen })
+  if (action === 'nda') {
+    const t = await ndaTemplate()
+    let customer: any = null
+    if (acct.customer_id) { const { data } = await admin.from('customers').select('billing_address, shipping_address').eq('id', acct.customer_id).maybeSingle(); customer = data }
+    const { data: last } = await admin.from('portal_nda_signatures').select('id, envelope_id, status, signed_at, countersigned_at, pdf_path, fields').eq('portal_client_id', acct.id).not('signed_at', 'is', null).order('signed_at', { ascending: false }).limit(1).maybeSingle()
+    const l = last as any
+    return J({
+      required: ndaOpen, waived: !!acct.nda_waived_at, preview: !!acct.preview_by,
+      template: t ? { heading: t.heading, paragraphs: t.paragraphs, counter_name: t.counterName, counter_title: t.counterTitle } : null,
+      prefill: { date: agreementDate(), company, entity: 'a California corporation', address: String(customer?.billing_address || customer?.shipping_address || '').replace(/\s*\n\s*/g, ', ').trim(), signer_name: acct.name || '', signer_title: acct.title || '', email: acct.email },
+      signed: l ? { envelope_id: l.envelope_id, status: l.status, signed_at: l.signed_at, countersigned_at: l.countersigned_at,
+        url: l.pdf_path ? await signedDownload(l.pdf_path, 900) : null, download: l.pdf_path ? await signedDownload(l.pdf_path, 900, ndaFileName(l.fields?.company || company)) : null } : null,
+    })
+  }
+  if (ndaOpen && action !== 'account') return J({ error: 'nda_required' }, 403)
 
   // Staff preview banner: who is previewing, and every portal account to switch to.
   if (action === 'preview') {
@@ -316,6 +342,7 @@ export async function GET(req: NextRequest, { params }: { params: { action: stri
       admin.from('portal_bookings').select('id', { count: 'exact', head: true }).eq('portal_client_id', acct.id).in('status', ['Confirmed', 'Requested']).gte('start_at', new Date().toISOString()),
     ])
     return J({
+      nda_pending: ndaOpen,
       account: { name: acct.name, email: acct.email, phone: acct.phone, title: acct.title, company, approved, verified: !!acct.email_verified_at, linked: !!acct.customer_id, onboarding: acct.onboarding || {}, onboarding_submitted_at: acct.onboarding_submitted_at },
       customer: customer ? { company_name: customer.company_name, billing_address: customer.billing_address, shipping_address: customer.shipping_address, payment_terms: customer.payment_terms, status: customer.customer_status } : null,
       counts: { open_order_requests: openReq || 0, upcoming_calls: upcoming || 0 },
@@ -517,7 +544,7 @@ export async function GET(req: NextRequest, { params }: { params: { action: stri
     if (acct.customer_id) {
       const { data } = await admin.from('portal_shared_documents').select('id, name, category, description, storage_path, url, uploaded_by_client, created_at').eq('customer_id', acct.customer_id).eq('is_active', true).order('created_at', { ascending: false })
       for (const d of (data || []) as any[]) {
-        const row = { id: d.id, name: d.name, category: d.category, description: d.description, date: d.created_at, url: d.url || (d.storage_path ? await signedDownload(d.storage_path, 900) : null) }
+        const row = { id: d.id, name: d.name, category: d.category, description: d.description, date: d.created_at, url: d.url || (d.storage_path ? await signedDownload(d.storage_path, 900) : null), download: d.storage_path ? await signedDownload(d.storage_path, 900, dlName(d.name, d.storage_path)) : null }
         if (d.uploaded_by_client) mine.push(row); else shared.push(row)
       }
     }
@@ -532,9 +559,9 @@ export async function GET(req: NextRequest, { params }: { params: { action: stri
       if (qIds.length) { const { data: a2 } = await admin.from('file_attachments').select('id, file_name, storage_path, record_type, created_at').eq('record_type', 'quotation_art').in('record_id', qIds).ilike('uploaded_by', likeExact(acct.email)).limit(100); fa.push(...((a2 || []) as any[])) }
       fa.sort((x, y) => String(y.created_at).localeCompare(String(x.created_at)))
     }
-    for (const f of fa) mine.push({ id: f.id, name: f.file_name, category: f.record_type === 'customers' ? 'Onboarding' : 'Project file', date: f.created_at, url: f.storage_path ? await signedDownload(f.storage_path, 900) : null })
+    for (const f of fa) mine.push({ id: f.id, name: f.file_name, category: f.record_type === 'customers' ? 'Onboarding' : 'Project file', date: f.created_at, url: f.storage_path ? await signedDownload(f.storage_path, 900) : null, download: f.storage_path ? await signedDownload(f.storage_path, 900, dlName(f.file_name, f.storage_path)) : null })
     const { data: po } = await admin.from('portal_order_requests').select('id, request_number, po_file_name, po_storage_path, created_at').eq('portal_client_id', acct.id).not('po_storage_path', 'is', null).order('created_at', { ascending: false }).limit(100)
-    for (const r of (po || []) as any[]) mine.push({ id: r.id, name: r.po_file_name || 'Purchase order', category: `PO for ${r.request_number}`, date: r.created_at, url: await signedDownload(r.po_storage_path, 900) })
+    for (const r of (po || []) as any[]) mine.push({ id: r.id, name: r.po_file_name || 'Purchase order', category: `PO for ${r.request_number}`, date: r.created_at, url: await signedDownload(r.po_storage_path, 900), download: await signedDownload(r.po_storage_path, 900, dlName(r.po_file_name || 'Purchase order', r.po_storage_path)) })
     return J({ shared, mine })
   }
 
@@ -743,6 +770,57 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
   if (acct.preview_by) return bad('Staff preview is read-only. Nothing was saved or sent.', 403)
   const company = await companyOf(acct)
   const approved = !!acct.approved_at && !!acct.customer_id
+  const ndaOpen = !acct.nda_signed_at && !acct.nda_waived_at && await ndaRequired()
+
+  // ── NDA e-signing ──
+  if (action === 'nda-start') {
+    if (!body.consent) return bad('Please agree to use electronic records and signatures to continue.')
+    const { data: draft } = await admin.from('portal_nda_signatures').select('id, consent_at').eq('portal_client_id', acct.id).is('signed_at', null).order('created_at', { ascending: false }).limit(1).maybeSingle()
+    const now = new Date().toISOString()
+    if (draft) await admin.from('portal_nda_signatures').update({ consent_at: (draft as any).consent_at || now }).eq('id', (draft as any).id)
+    else await admin.from('portal_nda_signatures').insert({ portal_client_id: acct.id, customer_id: acct.customer_id, body_text: '', status: 'Draft', viewed_at: now, consent_at: now, signer_email: acct.email })
+    return J({ ok: true })
+  }
+  if (action === 'nda-sign') {
+    if (!ndaOpen) return bad('Your NDA is already signed.', 409)
+    const t = await ndaTemplate()
+    if (!t) return bad('The agreement is not available right now. Please message us.', 503)
+    const f = body.fields || {}
+    const fields = {
+      date: agreementDate(), company: str(f.company, 160), entity: str(f.entity, 120) || 'a California corporation', address: str(f.address, 300),
+      signer_name: str(f.signer_name, 120), signer_title: str(f.signer_title, 120),
+    }
+    if (!fields.company) return bad('Please enter your company name.')
+    if (!fields.address) return bad('Please enter your company address.')
+    if (!fields.signer_name || fields.signer_name.length < 3) return bad('Please enter your full name.')
+    if (!fields.signer_title) return bad('Please enter your job title.')
+    const png = String(body.signature_png || '')
+    if (!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(png) || png.length > 400000) return bad('Please adopt your signature first.')
+    if (!body.consent) return bad('Please agree to use electronic records and signatures.')
+    const text = fillParagraphs(t.paragraphs, fields as any).join('\n\n')
+    const now = new Date().toISOString()
+    const ip = (req.headers.get('x-forwarded-for') || '').split(',')[0].trim() || null
+    const row: any = {
+      portal_client_id: acct.id, customer_id: acct.customer_id, template_document_id: t.id, template_title: t.title,
+      body_text: text, text_sha256: sha256(t.heading + '\n\n' + text),
+      fields: { ...fields, heading: t.heading, counter_name: t.counterName, counter_title: t.counterTitle },
+      signer_name: fields.signer_name, signer_title: fields.signer_title, signer_email: acct.email,
+      signature_method: body.method === 'drawn' ? 'drawn' : 'typed', signature_png: png,
+      signed_at: now, ip, user_agent: str(req.headers.get('user-agent'), 300), status: 'Awaiting countersignature',
+    }
+    const { data: draft } = await admin.from('portal_nda_signatures').select('id').eq('portal_client_id', acct.id).is('signed_at', null).order('created_at', { ascending: false }).limit(1).maybeSingle()
+    let sig: any
+    if (draft) { const { data, error } = await admin.from('portal_nda_signatures').update(row).eq('id', (draft as any).id).select('*').single(); if (error) return bad('Could not save your signature. Please try again.', 500); sig = data }
+    else { const { data, error } = await admin.from('portal_nda_signatures').insert({ ...row, viewed_at: now, consent_at: now }).select('*').single(); if (error) return bad('Could not save your signature. Please try again.', 500); sig = data }
+    const stored = await storeNdaPdf(sig, await ndaSignedPdf(sig))
+    await admin.from('portal_nda_signatures').update({ pdf_path: stored.path, shared_document_id: stored.docId }).eq('id', sig.id)
+    await admin.from('portal_clients').update({ nda_signed_at: now, nda_signature_id: sig.id, title: acct.title || fields.signer_title, name: acct.name || fields.signer_name }).eq('id', acct.id)
+    await emailClient(acct.email, 'You signed the beyondGREEN NDA', `<p style="margin:0 0 10px;font-size:17px;font-weight:700">Thank you, ${esc(fields.signer_name.split(' ')[0])}</p><p style="margin:0 0 8px;font-size:14px;line-height:1.6">You signed the Non-Disclosure Agreement between <strong>${esc(fields.company)}</strong> and beyondGREEN biotech (envelope ${esc(sig.envelope_id)}). Your portal is now open.</p><p style="margin:0 0 8px;font-size:14px;line-height:1.6">We will countersign shortly and email you when the fully signed copy is ready. You can open or download your copy any time under Documents.</p>${button(`${PORTAL_URL}/portal/documents`, 'Open your documents')}`)
+    await notifyTeam({ to: NOTIFY_SIGNUPS, from: acct.email, subject: `NDA signed: ${fields.company} (needs countersignature)`, message: `${fields.signer_name} (${fields.company}) signed the portal NDA. Please countersign.`, html: `<p style="margin:0 0 6px;font-size:16px;font-weight:700">NDA signed in the client portal</p><p style="margin:0 0 8px;font-size:14px;line-height:1.6"><strong>${esc(fields.signer_name)}</strong>, ${esc(fields.signer_title)} · ${esc(fields.company)}<br>${esc(acct.email)}<br>Envelope ${esc(sig.envelope_id)}</p><p style="font-size:14px">It needs a beyondGREEN countersignature: Client Portals &gt; NDAs.</p>`, contextPath: '/bizdev/client-portals?tab=ndas' })
+    const name = ndaFileName(fields.company)
+    return J({ ok: true, envelope_id: sig.envelope_id, url: await signedDownload(stored.path, 900), download: await signedDownload(stored.path, 900, name) })
+  }
+  if (ndaOpen) return J({ error: 'nda_required' }, 403)
 
   if (action === 'upload-url') {
     const kind = ['onboarding', 'po', 'project', 'document'].includes(body.kind) ? body.kind : null
@@ -1095,6 +1173,36 @@ async function confirmBooking(o: { id: string; acct: { email: string; name: stri
 
 // ═══════════════════════════ Staff actions ═══════════════════════════
 async function staffAction(action: string, body: any, staff: string): Promise<NextResponse> {
+  // NDAs signed in the portal: list, countersign, download, and mark "NDA already on file" (skips the prompt).
+  if (action === 'staff-nda-list') {
+    const [{ data: sigs }, { data: clients }] = await Promise.all([
+      admin.from('portal_nda_signatures').select('id, envelope_id, portal_client_id, customer_id, status, signer_name, signer_title, signer_email, signed_at, countersigned_at, counter_name, counter_by, ip, pdf_path, fields, text_sha256').not('signed_at', 'is', null).order('signed_at', { ascending: false }).limit(500),
+      admin.from('portal_clients').select('id, name, company_name, email, is_active, approved_at, customer_id, last_login_at, nda_signed_at, nda_waived_at, nda_waived_by').order('company_name'),
+    ])
+    const rows = []
+    for (const r of (sigs || []) as any[]) rows.push({ ...r, company: r.fields?.company || '', url: r.pdf_path ? await signedDownload(r.pdf_path, 900) : null, download: r.pdf_path ? await signedDownload(r.pdf_path, 900, ndaFileName(r.fields?.company)) : null })
+    return J({ signatures: rows, accounts: clients || [], required: await ndaRequired() })
+  }
+  if (action === 'staff-nda-countersign') {
+    if (!isUuid(body.id)) return bad('Unknown agreement.')
+    const name = str(body.name, 120), title = str(body.title, 120), png = String(body.signature_png || '')
+    if (name.length < 3 || !title) return bad('Please enter the signer name and title.')
+    if (!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(png) || png.length > 400000) return bad('Please adopt a signature first.')
+    const { data: cur } = await admin.from('portal_nda_signatures').select('*').eq('id', body.id).maybeSingle()
+    if (!cur) return bad('Unknown agreement.', 404)
+    if ((cur as any).countersigned_at) return bad('This NDA is already countersigned.', 409)
+    const { data: sig } = await admin.from('portal_nda_signatures').update({ counter_name: name, counter_title: title, counter_by: staff, counter_signature_png: png, countersigned_at: new Date().toISOString(), status: 'Completed' }).eq('id', body.id).select('*').single()
+    const stored = await storeNdaPdf(sig, await ndaSignedPdf(sig))
+    await admin.from('portal_nda_signatures').update({ pdf_path: stored.path, shared_document_id: stored.docId }).eq('id', body.id)
+    const s2 = sig as any
+    if (s2.signer_email) await emailClient(s2.signer_email, 'Your beyondGREEN NDA is fully signed', `<p style="margin:0 0 10px;font-size:17px;font-weight:700">Your NDA is fully signed</p><p style="margin:0 0 8px;font-size:14px;line-height:1.6">beyondGREEN biotech countersigned the Non-Disclosure Agreement with <strong>${esc(s2.fields?.company || '')}</strong> (envelope ${esc(s2.envelope_id)}). The fully signed copy is in your portal under Documents, ready to open or download.</p>${button(`${PORTAL_URL}/portal/documents`, 'Open your documents')}`)
+    return J({ ok: true })
+  }
+  if (action === 'staff-nda-waive') {
+    if (!isUuid(body.portal_client_id)) return bad('Unknown account.')
+    await admin.from('portal_clients').update(body.on ? { nda_waived_at: new Date().toISOString(), nda_waived_by: staff } : { nda_waived_at: null, nda_waived_by: null }).eq('id', body.portal_client_id)
+    return J({ ok: true })
+  }
   // Portal catalog: list, refresh from byndgrn.com, and show or hide items in every portal.
   if (action === 'staff-catalog-list') {
     const { data } = await admin.from('portal_catalog_items').select('id, sku, category, subcategory, name, specs, pack, image, is_visible, updated_at').order('sort')
