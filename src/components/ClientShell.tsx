@@ -63,6 +63,7 @@ const PAGE_TITLES: Record<string, string> = {
   '/settings/users': 'Users',
   '/settings/company': 'Company',
   '/settings/notifications': 'Notifications',
+  '/settings/shipment-emails': 'Shipment Emails',
 }
 
 function getPageTitle(pathname: string): string {

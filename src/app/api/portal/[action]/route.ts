@@ -384,6 +384,9 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
     const clientByCust: Record<string, any> = {}
     if (custIds.length) { const { data } = await admin.from('portal_clients').select('id, email, name, company_name, customer_id, is_active').in('customer_id', custIds as any); (data || []).forEach((c: any) => { if (c.is_active && c.email && !clientByCust[c.customer_id]) clientByCust[c.customer_id] = c }) }
 
+    const { data: sns } = await admin.from('ship_notice_settings').select('mode').eq('id', 1).maybeSingle()
+    const shipNoticeLive = (sns as any)?.mode === 'live'
+
     // Previous label per source, to render "prev -> new" in the email.
     const prevLabel: Record<string, string | null> = {}
     const handled: string[] = []
@@ -399,6 +402,9 @@ export async function POST(req: NextRequest, { params }: { params: { action: str
 
       if (!src || !src.client_portal_visible) { handled.push(r.id); continue }
       if (!MILESTONES.has(label)) { handled.push(r.id); continue }
+      // Once order shipment emails are live, shipped orders get the full shipment notice
+      // (carrier, tracking, items) from /api/orders/ship-notice instead of this short note.
+      if (kind === 'so' && shipNoticeLive && (label === 'Shipped' || label === 'Partially Shipped')) { handled.push(r.id); continue }
       const client = src.customer_id ? clientByCust[src.customer_id] : null
       if (!client) { handled.push(r.id); continue }
 
