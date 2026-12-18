@@ -51,12 +51,13 @@ const OB_LABELS: [string, string][] = [
 
 
 // Access requests from the public "Request access" form. Nothing exists in the portal until staff
-// match the request to a current customer and send the invitation.
+// match the request to a customer (pick one, or quick add it as a Lead / Active Customer) and send the invitation.
 function AccessRequests({ sb, toast }: { sb: Sb; toast: (m: string) => void }) {
   const [rows, setRows] = useState<any[]>([])
   const [pick, setPick] = useState<Record<string, any>>({})
   const [busy, setBusy] = useState<string | null>(null)
   const [showAll, setShowAll] = useState(false)
+  const [dupes, setDupes] = useState<Record<string, { as: 'lead' | 'customer'; list: any[] }>>({})
   const load = useCallback(async () => {
     const q = sb.from('portal_access_requests').select('*').order('created_at', { ascending: false }).limit(200)
     const { data } = showAll ? await q : await q.eq('status', 'Pending')
@@ -64,7 +65,14 @@ function AccessRequests({ sb, toast }: { sb: Sb; toast: (m: string) => void }) {
     setRows(list)
     // Suggest a customer by exact email, then by company email domain.
     const sug: Record<string, any> = {}
-    for (const r of list.filter(x => x.status === 'Pending')) {
+    // A request already linked to a customer (quick add, or linked by hand) shows that customer.
+    const linkedIds = Array.from(new Set(list.filter(x => x.status === 'Pending' && x.customer_id).map(x => x.customer_id)))
+    if (linkedIds.length) {
+      const { data: lc } = await sb.from('customers').select('id, company_name, customer_status').in('id', linkedIds).not('is_merged', 'is', true)
+      const byId = new Map(((lc || []) as any[]).map(c => [c.id, c]))
+      for (const r of list) if (r.status === 'Pending' && r.customer_id && byId.has(r.customer_id)) sug[r.id] = byId.get(r.customer_id)
+    }
+    for (const r of list.filter(x => x.status === 'Pending' && !sug[x.id])) {
       const { data: byEmail } = await sb.from('customers').select('id, company_name, customer_status').eq('board', 'customer').not('is_merged', 'is', true).ilike('email', r.email).limit(1)
       if (byEmail && byEmail.length) { sug[r.id] = byEmail[0]; continue }
       const dom = String(r.email).split('@')[1] || ''
@@ -79,11 +87,31 @@ function AccessRequests({ sb, toast }: { sb: Sb; toast: (m: string) => void }) {
 
   async function invite(r: any) {
     const c = pick[r.id]
-    if (!c) { toast('Pick the customer first.'); return }
+    if (!c) { toast('Pick the customer, or add them as a lead or customer, first.'); return }
     if (!confirm(`Invite ${r.email} to the portal for ${c.company_name}?\n\nOnly do this for a current client.`)) return
     setBusy(r.id)
     const { ok, data } = await post('staff-invite', { requestId: r.id, customerId: c.id, email: r.email, name: r.name })
     setBusy(null); toast(ok ? `Invitation sent to ${r.email}.` : (data.error || 'Could not send the invitation.')); if (ok) load()
+  }
+  // Quick add: create the Lead or Active Customer from the request and link it. No email goes out.
+  async function quickAdd(r: any, as: 'lead' | 'customer', force = false) {
+    setBusy(r.id)
+    const { ok, data } = await post('staff-request-quick-add', { requestId: r.id, as, force })
+    setBusy(null)
+    if (data?.duplicates?.length) { setDupes(d => ({ ...d, [r.id]: { as, list: data.duplicates } })); return }
+    if (!ok || !data?.customer) { toast(data?.error || 'Could not add the customer.'); return }
+    setDupes(d => { const n = { ...d }; delete n[r.id]; return n })
+    setPick(p => ({ ...p, [r.id]: data.customer }))
+    toast(data.created ? `${data.customer.company_name} added as ${data.customer.customer_status}. Approve and send invite when ready.` : `Linked to ${data.customer.company_name}.`)
+  }
+  async function linkExisting(r: any, c: any) {
+    setBusy(r.id)
+    const { ok, data } = await post('staff-request-quick-add', { requestId: r.id, mode: 'link', customerId: c.id })
+    setBusy(null)
+    if (!ok) { toast(data?.error || 'Could not link.'); return }
+    setDupes(d => { const n = { ...d }; delete n[r.id]; return n })
+    setPick(p => ({ ...p, [r.id]: data.customer || c }))
+    toast(`Linked to ${c.company_name}.`)
   }
   async function decline(r: any) {
     const notify = confirm(`Decline the request from ${r.company}?\n\nOK = decline and email them a polite note.\nCancel = keep it.`)
@@ -113,8 +141,28 @@ function AccessRequests({ sb, toast }: { sb: Sb; toast: (m: string) => void }) {
             {r.status === 'Pending' && (
               <div className="w-full sm:w-80 space-y-2">
                 {pick[r.id]
-                  ? <div className="text-xs flex items-center justify-between gap-2 rounded-lg border border-[#CDE9DA] bg-[#F0FBF5] px-3 py-2"><span>Customer: <b>{pick[r.id].company_name}</b> <span className="text-gray-400">{pick[r.id].customer_status}</span></span><button onClick={() => setPick(p => { const n = { ...p }; delete n[r.id]; return n })} className="text-gray-400 hover:text-gray-600">Change</button></div>
-                  : <CustomerPicker sb={sb} onPick={c => setPick(p => ({ ...p, [r.id]: c }))} />}
+                  ? <div className="text-xs flex items-center justify-between gap-2 rounded-lg border border-[#CDE9DA] bg-[#F0FBF5] px-3 py-2"><span>Customer: <a href={`/sales/customers?item=${pick[r.id].id}`} target="_blank" rel="noreferrer" className="font-bold" style={{ color: GREEN }}>{pick[r.id].company_name}</a> <span className="text-gray-400">{pick[r.id].customer_status}</span></span><button onClick={() => setPick(p => { const n = { ...p }; delete n[r.id]; return n })} className="text-gray-400 hover:text-gray-600">Change</button></div>
+                  : <>
+                    <CustomerPicker sb={sb} onPick={c => setPick(p => ({ ...p, [r.id]: c }))} />
+                    {dupes[r.id]
+                      ? <div className="text-xs rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 space-y-1.5">
+                          <p className="font-semibold text-amber-800">Possible match already in the ERP:</p>
+                          {dupes[r.id].list.map(c => (
+                            <div key={c.id} className="flex items-center justify-between gap-2">
+                              <span className="min-w-0 truncate">{c.company_name} <span className="text-gray-400">{c.customer_status}{c.email ? ` · ${c.email}` : ''}</span></span>
+                              <button disabled={busy === r.id} onClick={() => linkExisting(r, c)} className="shrink-0 font-semibold underline" style={{ color: GREEN }}>Use this</button>
+                            </div>
+                          ))}
+                          <div className="flex gap-3 pt-1">
+                            <button disabled={busy === r.id} onClick={() => quickAdd(r, dupes[r.id].as, true)} className="font-semibold text-amber-800 underline">Create new {dupes[r.id].as === 'customer' ? 'customer' : 'lead'} anyway</button>
+                            <button onClick={() => setDupes(d => { const n = { ...d }; delete n[r.id]; return n })} className="text-gray-500">Cancel</button>
+                          </div>
+                        </div>
+                      : <div className="flex gap-2">
+                          <button disabled={busy === r.id} onClick={() => quickAdd(r, 'lead')} className="flex-1 text-xs font-semibold rounded-lg px-3 py-2 border disabled:opacity-40" style={{ borderColor: GREEN, color: GREEN }}>+ Add as lead</button>
+                          <button disabled={busy === r.id} onClick={() => quickAdd(r, 'customer')} className="flex-1 text-xs font-semibold rounded-lg px-3 py-2 border disabled:opacity-40" style={{ borderColor: GREEN, color: GREEN }}>+ Add as customer</button>
+                        </div>}
+                  </>}
                 <div className="flex gap-2">
                   <button disabled={busy === r.id || !pick[r.id]} onClick={() => invite(r)} className="flex-1 text-xs font-semibold rounded-lg px-3 py-2 text-white disabled:opacity-40" style={{ background: GREEN }}>Approve and send invite</button>
                   <button disabled={busy === r.id} onClick={() => decline(r)} className="text-xs font-semibold rounded-lg px-3 py-2 border border-[#E4E6EE] text-gray-600">Decline</button>

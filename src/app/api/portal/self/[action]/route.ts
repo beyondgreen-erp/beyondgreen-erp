@@ -1326,6 +1326,73 @@ async function staffAction(action: string, body: any, staff: string): Promise<Ne
     return J({ ok: true, sent, clientId })
   }
 
+  // Quick add from an access request: create the ERP Lead or Active Customer from what they typed
+  // (company, contact, title, email, phone, message, date) and link it to the request, so staff can
+  // approve and send the invite. Nothing is emailed here. Possible duplicates come back first
+  // (same email, same company name, same company email domain) unless staff choose to create anyway.
+  // mode 'link' links the request to an existing customer instead.
+  if (action === 'staff-request-quick-add') {
+    const id = str(body.requestId, 60)
+    if (!isUuid(id)) return bad('not found', 404)
+    const { data: r } = await admin.from('portal_access_requests').select('*').eq('id', id).maybeSingle()
+    const rq = r as any
+    if (!rq) return bad('not found', 404)
+    if (rq.status !== 'Pending') return bad('This request was already handled.')
+    const COLS = 'id, company_name, customer_status, email, contact_name'
+    if (body.mode === 'link') {
+      const cid = str(body.customerId, 60)
+      if (!isUuid(cid)) return bad('Pick a customer.')
+      const { data: cu } = await admin.from('customers').select(COLS).eq('id', cid).eq('board', 'customer').not('is_merged', 'is', true).maybeSingle()
+      if (!cu) return bad('Customer not found.')
+      await admin.from('portal_access_requests').update({ customer_id: cid }).eq('id', id)
+      return J({ ok: true, customer: cu, created: false })
+    }
+    const status = body.as === 'customer' ? 'Active Customer' : 'Lead'
+    const email = str(rq.email, 200).toLowerCase()
+    const company = str(rq.company, 200) || str(rq.name, 120) || email
+    // Already linked to a live record: nothing to create.
+    if (rq.customer_id) {
+      const { data: cu } = await admin.from('customers').select(COLS).eq('id', rq.customer_id).not('is_merged', 'is', true).maybeSingle()
+      if (cu) return J({ ok: true, customer: cu, created: false })
+    }
+    if (!body.force) {
+      const found = new Map<string, any>()
+      const add = (rows: any) => { for (const c of (rows || []) as any[]) if (!found.has(c.id)) found.set(c.id, c) }
+      const base = () => admin.from('customers').select(COLS).eq('board', 'customer').not('is_merged', 'is', true)
+      if (email) {
+        add((await base().ilike('email', likeExact(email)).limit(5)).data)
+        const { data: cc } = await admin.from('customer_contacts').select('customer_id').ilike('email', likeExact(email)).limit(5)
+        const ids = ((cc || []) as any[]).map(x => x.customer_id).filter(Boolean)
+        if (ids.length) add((await base().in('id', ids)).data)
+      }
+      if (company) add((await base().ilike('company_name', likeExact(company)).limit(5)).data)
+      const dom = email.split('@')[1] || ''
+      if (dom && !/^(gmail|yahoo|hotmail|outlook|icloud|aol|live|msn|me|comcast|att|verizon|protonmail|ymail)\./i.test(dom)) add((await base().ilike('email', `%@${likeExact(dom)}`).limit(5)).data)
+      if (found.size) return J({ ok: false, duplicates: Array.from(found.values()).slice(0, 8) })
+    }
+    const digits = String(rq.phone || '').replace(/\D/g, '')
+    const d10 = digits.length === 11 && digits.startsWith('1') ? digits.slice(1) : digits
+    const phone = d10.length === 10 ? `(${d10.slice(0, 3)}) ${d10.slice(3, 6)}-${d10.slice(6)}` : (str(rq.phone, 40) || null)
+    const when = rq.created_at ? new Date(rq.created_at).toLocaleString('en-US', { timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''
+    const msg = str(rq.message, 1500)
+    const notes = `Requested client portal access${when ? ` on ${when} PT` : ''}. Contact: ${rq.name || '—'}${rq.title ? `, ${rq.title}` : ''}.`
+      + (rq.account_ref ? ` Reference: ${str(rq.account_ref, 200)}.` : '')
+      + (msg ? `\nMessage: "${msg}"` : '')
+      + `\nAdded as ${status} from Client Portals > Access requests by ${staff}.`
+    const follow = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10)
+    const { data: created, error } = await admin.from('customers').insert({
+      company_name: company, contact_name: str(rq.name, 120) || null, email: email || null, phone, title: str(rq.title, 120) || null,
+      board: 'customer', customer_status: status, pipeline_stage: status === 'Lead' ? (msg && !/^moved from/i.test(msg) ? 'Quote Requested' : 'New') : 'Active Customer',
+      lead_source: 'Website', priority: 'medium', is_active: true, is_scraped_lead: false, account_type: 'standalone', payment_terms: 'Net 30',
+      next_follow_up: status === 'Lead' ? follow : null, notes,
+    }).select(COLS).single()
+    if (error || !created) return bad(error?.message || 'Could not create the customer.', 500)
+    const cu = created as any
+    if (rq.name || email) await admin.from('customer_contacts').insert({ customer_id: cu.id, full_name: str(rq.name, 120) || null, title: str(rq.title, 120) || null, email: email || null, phone, is_primary: true, notes: 'From portal access request.' })
+    await admin.from('portal_access_requests').update({ customer_id: cu.id }).eq('id', id)
+    return J({ ok: true, customer: cu, created: true })
+  }
+
   if (action === 'staff-request-decline') {
     const id = str(body.requestId, 60)
     if (!isUuid(id)) return bad('not found', 404)
