@@ -115,17 +115,58 @@ export async function getOutlookAccessToken(userEmail: string): Promise<string |
   return t.access_token
 }
 
+// Reads the scopes and expiry out of a stored access token (no signature check: only used to decide whether to reuse it).
+function tokenInfo(token: string | null | undefined): { scopes: string[]; exp: number; nbf: number } | null {
+  try {
+    const part = String(token || '').split('.')[1]
+    if (!part) return null
+    const j = JSON.parse(Buffer.from(part.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8'))
+    return { scopes: String(j.scp || '').split(/\s+/).filter(Boolean), exp: Number(j.exp || 0) * 1000, nbf: Number(j.nbf || j.iat || 0) * 1000 }
+  } catch { return null }
+}
+
 // Access token carrying an extra Graph permission (e.g. Mail.ReadWrite to save drafts). Returns null when the
 // mailbox was connected before that permission was added, so the caller can ask the user to reconnect.
-export async function getOutlookAccessTokenWithScope(userEmail: string, extraScope: string): Promise<string | null> {
+//
+// Reuses the stored access token while it has the permission and more than 5 minutes left. Microsoft issues
+// tokens whose "not before" time is the exact second they were made, and Exchange often refuses one that is
+// used within a second or two of being issued ("Invalid token lifetime."). Refreshing on every call made the
+// first Graph call of each run fail; a reused token is minutes old, and a freshly refreshed one is held back
+// until it is a few seconds old.
+export async function getOutlookAccessTokenWithScope(userEmail: string, extraScope: string, opts: { forceRefresh?: boolean } = {}): Promise<string | null> {
   if (!outlookConfigured() || !userEmail) return null
   const sb = admin()
   const { data: conn } = await sb.from('user_email_connections').select('*').eq('provider', 'microsoft').ilike('email', userEmail).limit(1).maybeSingle()
-  if (!conn?.refresh_token) return null
+  if (!conn) return null
+  const want = extraScope.split(/\s+/).filter(Boolean).map((s) => s.toLowerCase())
+  if (!opts.forceRefresh && conn.access_token) {
+    const info = tokenInfo(conn.access_token)
+    const exp = conn.token_expires_at ? new Date(conn.token_expires_at).getTime() : info?.exp || 0
+    const has = info ? want.every((w) => info.scopes.some((s) => s.toLowerCase() === w)) : false
+    if (has && exp - Date.now() > 5 * 60000) {
+      await waitUntilValid(info?.nbf || 0)
+      return conn.access_token
+    }
+  }
+  if (!conn.refresh_token) return null
   const t = await refreshTokens(conn.refresh_token, `${OUTLOOK_SCOPES} ${extraScope}`)
   if (!t.access_token) return null
-  if (t.refresh_token) await sb.from('user_email_connections').update({ refresh_token: t.refresh_token }).eq('id', conn.id)
+  await sb
+    .from('user_email_connections')
+    .update({
+      access_token: t.access_token,
+      refresh_token: t.refresh_token || conn.refresh_token,
+      token_expires_at: new Date(Date.now() + (t.expires_in || 3600) * 1000).toISOString(),
+    })
+    .eq('id', conn.id)
+  await waitUntilValid(tokenInfo(t.access_token)?.nbf || Date.now())
   return t.access_token
+}
+
+// Waits until a token is at least a few seconds past its "not before" time (at most ~6 seconds).
+async function waitUntilValid(nbfMs: number) {
+  const wait = Math.min(6000, nbfMs + 5000 - Date.now())
+  if (wait > 0) await new Promise((r) => setTimeout(r, wait))
 }
 
 export async function getMe(accessToken: string): Promise<any> {
