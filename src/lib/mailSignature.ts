@@ -36,7 +36,9 @@ export function placeSignature(body: string, signature: string): { html: string;
   return { html: html + signature, how: 'end' }
 }
 
-async function graph(token: string, path: string, init: RequestInit = {}) {
+class GraphError extends Error { status = 0 }
+
+async function graphOnce(token: string, path: string, init: RequestInit = {}) {
   const r = await fetch(GRAPH + path, {
     ...init,
     headers: { Authorization: `Bearer ${token}`, Prefer: PREFER, 'Content-Type': 'application/json', ...(init.headers || {}) },
@@ -45,8 +47,31 @@ async function graph(token: string, path: string, init: RequestInit = {}) {
   const text = await r.text()
   let j: any = {}
   try { j = text ? JSON.parse(text) : {} } catch { /* empty */ }
-  if (!r.ok) throw new Error(String(j?.error?.message || `Microsoft request failed (${r.status})`).slice(0, 300))
+  if (!r.ok) {
+    const e = new GraphError(String(j?.error?.message || `Microsoft request failed (${r.status})`).slice(0, 300))
+    e.status = r.status
+    throw e
+  }
   return j
+}
+
+// A token Microsoft has only just issued is sometimes refused as "Invalid token lifetime." (401). Wait and try the
+// same call again, then once more with a newly refreshed token, before giving up.
+async function graph(ctx: { token: string; mailbox: string }, path: string, init: RequestInit = {}) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await graphOnce(ctx.token, path, init)
+    } catch (e) {
+      const err = e as GraphError
+      if (err.status !== 401 || attempt >= 3) throw err
+      console.warn(`[mail-signature] Graph 401 on try ${attempt + 1} for ${path.split('?')[0]}: ${err.message}`)
+      await new Promise((r) => setTimeout(r, 3000))
+      if (attempt === 1) {
+        const fresh = await getOutlookAccessTokenWithScope(ctx.mailbox, 'Mail.ReadWrite', { forceRefresh: true })
+        if (fresh) ctx.token = fresh
+      }
+    }
+  }
 }
 
 /** Stamps the signature onto one draft. Throws with a plain reason when it can't. */
@@ -56,12 +81,13 @@ export async function stampDraft(admin: any, mailbox: string, draftId: string): 
   if (!signature) throw new Error(`No signature is saved for ${mailbox}.`)
   const token = await getOutlookAccessTokenWithScope(mailbox, 'Mail.ReadWrite')
   if (!token) throw new Error(`The ERP's Outlook connection for ${mailbox} can't edit drafts yet. Reconnect the mailbox once under Settings (it then asks for "read and write mail").`)
+  const ctx = { token, mailbox }
   const id = encodeURIComponent(draftId)
-  const msg = await graph(token, `/me/messages/${id}?$select=isDraft,body`)
+  const msg = await graph(ctx, `/me/messages/${id}?$select=isDraft,body`)
   if (!msg?.isDraft) throw new Error('That message is not an unsent draft, so it was left alone.')
   const placed = placeSignature(String(msg?.body?.content || ''), signature)
   if (placed.how !== 'already') {
-    await graph(token, `/me/messages/${id}`, { method: 'PATCH', body: JSON.stringify({ body: { contentType: 'HTML', content: placed.html } }) })
+    await graph(ctx, `/me/messages/${id}`, { method: 'PATCH', body: JSON.stringify({ body: { contentType: 'HTML', content: placed.html } }) })
   }
   return { how: placed.how }
 }
@@ -75,17 +101,18 @@ export async function attachToDraft(admin: any, mailbox: string, draftId: string
   if (!storagePath || !fileName) throw new Error('No file was named for this draft.')
   const token = await getOutlookAccessTokenWithScope(mailbox, 'Mail.ReadWrite')
   if (!token) throw new Error(`The ERP's Outlook connection for ${mailbox} can't edit drafts yet. Reconnect the mailbox once under Settings (it then asks for "read and write mail").`)
+  const ctx = { token, mailbox }
   const id = encodeURIComponent(draftId)
-  const msg = await graph(token, `/me/messages/${id}?$select=isDraft`)
+  const msg = await graph(ctx, `/me/messages/${id}?$select=isDraft`)
   if (!msg?.isDraft) throw new Error('That message is not an unsent draft, so it was left alone.')
-  const have = await graph(token, `/me/messages/${id}/attachments?$select=name`)
+  const have = await graph(ctx, `/me/messages/${id}/attachments?$select=name`)
   if ((have?.value || []).some((a: any) => String(a?.name || '').toLowerCase() === fileName.toLowerCase())) return { how: 'already' }
   const { data: blob, error } = await admin.storage.from('erp-files').download(storagePath)
   if (error || !blob) throw new Error(`Could not read the file from ERP storage: ${error?.message || 'not found'}`)
   const buf = Buffer.from(await blob.arrayBuffer())
   // Graph takes files up to 3 MB in one request; bigger ones need an upload session.
   if (buf.length > 3 * 1024 * 1024) throw new Error('The file is over 3 MB, which this attach step does not handle yet.')
-  await graph(token, `/me/messages/${id}/attachments`, {
+  await graph(ctx, `/me/messages/${id}/attachments`, {
     method: 'POST',
     body: JSON.stringify({ '@odata.type': '#microsoft.graph.fileAttachment', name: fileName, contentType: contentType || 'application/octet-stream', contentBytes: buf.toString('base64') }),
   })
