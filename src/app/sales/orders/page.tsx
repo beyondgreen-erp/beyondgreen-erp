@@ -1609,8 +1609,8 @@ function EditPanel({
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs text-gray-400 mb-1.5">Email</label>
-                  <input type="email" value={form.customer_email} onChange={e => setForm(p => ({ ...p, customer_email: e.target.value }))} className={inp}/>
+                  <label className="block text-xs text-gray-400 mb-1.5">Email <span className="text-red-500">*</span></label>
+                  <input type="text" required placeholder="Shipment emails go here" value={form.customer_email} onChange={e => setForm(p => ({ ...p, customer_email: e.target.value }))} className={inp}/>
                 </div>
                 <div>
                   <label className="block text-xs text-gray-400 mb-1.5">Phone</label>
@@ -2697,6 +2697,13 @@ export default function OrdersPage() {
   async function save() {
     if (saving) return
     if (!editingOrder && !form.notes.trim() && !form.order_number.trim()) { setErr('Enter an order name or SO#.'); return }
+    // The customer's email is required: shipment notices and order confirmations go to it.
+    // Walmart and Chewy run on their own vendor systems, so their orders are exempt.
+    { const emails = String(form.customer_email || '').split(/[,;\s]+/).map(e => e.trim()).filter(Boolean)
+      const retailer = /^\s*(walmart|chewy)\b/i.test(String(form.customer_label || ''))
+      if (!retailer && !emails.length) { setErr('Enter the customer\'s email. Shipment emails go to this address when the order ships.'); return }
+      const bad = emails.filter(e => !/^[^\s@,;<>]+@[^\s@,;<>]+\.[a-z]{2,}$/i.test(e))
+      if (bad.length) { setErr(`"${bad.join(', ')}" is not a valid email. Separate more than one address with commas.`); return } }
 
     // A quantity that does not land on a whole case is a real thing customers ask
     // for, but it changes what production runs and what the warehouse picks. It may
