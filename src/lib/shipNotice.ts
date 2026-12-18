@@ -208,8 +208,8 @@ export async function buildNotice(admin: SupabaseClient, settings: ShipNoticeSet
 
   const itemRows = items.map(i => `<tr>`
     + `<td style="padding:8px 10px;border-top:1px solid #eef2ef;font-size:13px">${esc(i.name || i.sku || 'Item')}</td>`
-    + `<td style="padding:8px 10px;border-top:1px solid #eef2ef;font-size:13px;font-family:monospace;color:#5b6b62">${esc(i.sku || '')}</td>`
-    + `<td style="padding:8px 10px;border-top:1px solid #eef2ef;font-size:13px;text-align:right;font-weight:600">${fmtQty(i.qty)}${i.uom ? ' ' + esc(i.uom) : ''}</td></tr>`).join('')
+    + `<td style="padding:8px 10px;border-top:1px solid #eef2ef;font-size:13px;font-family:monospace;color:#5b6b62;white-space:nowrap">${esc(i.sku || '')}</td>`
+    + `<td style="padding:8px 10px;border-top:1px solid #eef2ef;font-size:13px;text-align:right;font-weight:600;white-space:nowrap">${fmtQty(i.qty)}${i.uom ? ' ' + esc(i.uom) : ''}</td></tr>`).join('')
   const itemsTable = items.length
     ? `<div style="font-weight:700;font-size:14px;margin:22px 0 6px">${partial ? 'Items in this shipment' : 'Items shipped'}</div>`
       + `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;background:#f7faf8;border:1px solid #e3eee7;border-radius:10px">`
@@ -218,9 +218,10 @@ export async function buildNotice(admin: SupabaseClient, settings: ShipNoticeSet
     : ''
 
   const headline = willCall ? 'Your order was picked up' : partial ? 'Part of your order is on its way' : 'Your order is on its way'
+  const introRef = po ? `for PO ${esc(po)}` : (order.order_number ? `#${esc(order.order_number)}` : '')
   const intro = willCall
-    ? `Thank you for your order! Your beyondGREEN order ${esc(orderRef)} was picked up on ${esc(shipDate)}.`
-    : `Thank you for your order! Your beyondGREEN order ${esc(orderRef)} shipped on ${esc(shipDate)}. Here are the details.`
+    ? `Thank you for your order! Your beyondGREEN order ${introRef} was picked up on ${esc(shipDate)}.`
+    : `Thank you for your order! Your beyondGREEN order ${introRef} shipped on ${esc(shipDate)}. Here are the details.`
   const inner = eyebrow(willCall ? 'Pickup notice' : 'Shipment notice')
     + `<div style="font-size:22px;font-weight:800;color:#06512f;margin:0 0 12px">${headline}</div>`
     + `<p style="margin:0 0 12px">${greet}</p>`
