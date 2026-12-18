@@ -23,7 +23,7 @@ const MARKER_RE = /\[\[\s*bG-SIGNATURE\s*\]\]/i
 const MARKER_BLOCK_RE = /<(p|div)\b[^>]*>(?:\s|&nbsp;|<(?!\/?(?:p|div)\b)[^>]+>)*\[\[\s*bG-SIGNATURE\s*\]\](?:\s|&nbsp;|<(?!\/?(?:p|div)\b)[^>]+>)*<\/\1>/i
 
 /** Returns the draft body with the signature in place of the marker (or above the quoted thread if no marker). */
-export function placeSignature(body: string, signature: string): { html: string; how: 'marker' | 'above-quote' | 'end' | 'already' } {
+export function placeSignature(body: string, signature: string): { html: string; how: 'marker' | 'replaced-plain' | 'above-quote' | 'end' | 'already' } {
   const html = String(body || '')
   if (html.includes(SIG_ID) && !MARKER_RE.test(html)) return { html, how: 'already' }
   if (MARKER_BLOCK_RE.test(html)) return { html: html.replace(MARKER_BLOCK_RE, signature), how: 'marker' }
