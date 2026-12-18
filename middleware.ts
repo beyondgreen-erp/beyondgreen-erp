@@ -91,7 +91,9 @@ export async function middleware(request: NextRequest) {
     pathname.startsWith('/w/') || pathname.startsWith('/api/wh/') ||
     pathname.startsWith('/dp/') || pathname.startsWith('/api/dp/') ||
     pathname.startsWith('/lp/') || pathname.startsWith('/api/lp/') ||
-    pathname.startsWith('/rfq/supplier/') || pathname.startsWith('/api/rfq/vendor-response/')
+    pathname.startsWith('/rfq/supplier/') || pathname.startsWith('/api/rfq/vendor-response/') ||
+    // Draft signature queue runner (cron). It only works the rows already queued in mail_signature_jobs.
+    pathname === '/api/mail/signature-stamp'
   ) {
     return NextResponse.next({ request })
   }
