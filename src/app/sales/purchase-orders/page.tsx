@@ -9,6 +9,23 @@ import Comments from '@/components/Comments'
 import FileUpload from '@/components/FileUpload'
 import { useItemDeepLink } from '@/components/useItemDeepLink'
 import ItemHistory from '@/components/ItemHistory'
+import BomCheck from './BomCheck'
+
+// Requests the ERP raises on its own from sales order shortages carry no board group,
+// so they never appeared on the board. They are listed here only while searching.
+const AUTO_GROUP = { key: '__auto', title: 'Raised automatically from sales orders (shown while searching)', color: '#6B7280' }
+
+/** Read every page of a table; a plain select stops at 1,000 rows. */
+async function fetchAllRows(q: () => any): Promise<{ data: any[]; error: any }> {
+  const out: any[] = []
+  for (let from = 0; from < 50000; from += 1000) {
+    const { data, error } = await q().range(from, from + 999)
+    if (error) return { data: out, error }
+    out.push(...(data || []))
+    if (!data || data.length < 1000) break
+  }
+  return { data: out, error: null }
+}
 
 const GROUPS = [
   { key: 'group_finance_approval', title: 'Waiting on Finance Approval', color: '#e2445c' },
@@ -56,6 +73,7 @@ type LineItem = {
   description: string
   qty: string
   addToInventory: boolean
+  salesOrderRef: string
 }
 /** "Box" · "Box + 1 more item" · "Box + 4 more items" — recomputed whenever lines change. */
 function requestName(names: string[]): string {
@@ -69,7 +87,7 @@ function newKey() {
   return (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`
 }
 function blankItem(): LineItem {
-  return { key: newKey(), mode: 'search', productId: '', itemName: '', partNumber: '', description: '', qty: '', addToInventory: true }
+  return { key: newKey(), mode: 'search', productId: '', itemName: '', partNumber: '', description: '', qty: '', addToInventory: true, salesOrderRef: '' }
 }
 
 const emptyCreate = {
@@ -120,6 +138,9 @@ export default function PurchasingRequestsPage() {
   const [editItems, setEditItems] = useState<any[]>([])
   const [deletedItemIds, setDeletedItemIds] = useState<string[]>([])
   const [userEmail, setUserEmail] = useState('')
+  const [view, setView] = useState<'board' | 'bom'>('board')
+  const [soById, setSoById] = useState<Record<string, string>>({})
+  const [soIdByNumber, setSoIdByNumber] = useState<Record<string, string>>({})
 
   // create-modal state
   const [showCreate, setShowCreate] = useState(false)
@@ -132,14 +153,20 @@ export default function PurchasingRequestsPage() {
 
   const load = useCallback(async () => {
     setLoading(true)
-    const [{ data: o }, { data: it }, { data: cm }, { data: pr }, { data: vn }] = await Promise.all([
-      sb.from('purchasing_requests').select('*').eq('is_active', true).order('position', { nullsFirst: false }),
-      sb.from('purchasing_request_items').select('*').order('position', { nullsFirst: false }),
+    const [{ data: o }, { data: it }, { data: cm }, { data: pr }, { data: vn }, { data: so }] = await Promise.all([
+      fetchAllRows(() => sb.from('purchasing_requests').select('*').eq('is_active', true).order('position', { nullsFirst: false }).order('id')),
+      fetchAllRows(() => sb.from('purchasing_request_items').select('*').order('position', { nullsFirst: false }).order('id')),
       sb.from('comments').select('record_id').eq('record_type', 'purchasing_request'),
       sb.from('products').select('id,sku,product_name,unit_cost,vendor_id,unit_of_measure').order('product_name', { ascending: true }),
       sb.from('vendors').select('id,company_name,is_active').order('company_name', { ascending: true }),
+      fetchAllRows(() => sb.from('sales_orders').select('id,order_number').order('id')),
     ])
     setRows(o || []); setItems(it || [])
+    {
+      const byId: Record<string, string> = {}; const byNum: Record<string, string> = {}
+      for (const r of (so || []) as any[]) { if (r.order_number) { byId[r.id] = String(r.order_number); byNum[String(r.order_number).trim().toUpperCase()] = r.id } }
+      setSoById(byId); setSoIdByNumber(byNum)
+    }
     setProducts(pr || []); setVendors(vn || [])
     const counts: Record<string, number> = {}
     ;(cm || []).forEach((c: any) => { counts[c.record_id] = (counts[c.record_id] || 0) + 1 })
@@ -164,7 +191,17 @@ export default function PurchasingRequestsPage() {
     setDeletedItemIds([])
   }, [detail?.id]) // eslint-disable-line react-hooks/exhaustive-deps
   const DETAIL_KEYS = ['custom_name','person_requesting','po_required','po_number','customer_project','order_ref','supplier','supplier_pn','po_date','estimated_dock_date','qty_ordered','date_received','qty_received','balance','pkgs_received','condition_received','received_by','batch_lot','location'] as const
-  const ITEM_KEYS = ['part_number','description','qty_ordered','date_ordered','total_received','date_received','balance','product_id'] as const
+  const ITEM_KEYS = ['part_number','description','qty_ordered','date_ordered','total_received','date_received','balance','product_id','sales_order_ref'] as const
+  // The sales order a request is for: what was typed on it, else the order the ERP raised it from.
+  const soLabel = useCallback((r: any) => String(r?.order_ref ?? '').trim() || (r?.source_sales_order_id ? (soById[r.source_sales_order_id] || '') : ''), [soById])
+  // Every sales order a request touches: its own, plus any a line names.
+  const soRefsOf = (r: any): string[] => {
+    const out: string[] = []
+    const own = soLabel(r); if (own) out.push(own)
+    for (const i of items) if (i.parent_id === r.id) { const v = String(i.sales_order_ref ?? '').trim(); if (v && !out.some(x => x.toUpperCase() === v.toUpperCase())) out.push(v) }
+    return out
+  }
+  const soHref = (n: string) => { const id = soIdByNumber[n.trim().toUpperCase()]; return id ? `/sales/orders?item=${id}` : `/sales/orders?q=${encodeURIComponent(n)}` }
   function updateDetailItem(idx: number, key: string, val: string) { setEditItems(arr => arr.map((x, i) => i === idx ? { ...x, [key]: val } : x)) }
   function addDetailLine() { setEditItems(arr => [...arr, { _new: true, part_number: '', description: '', qty_ordered: '', date_ordered: null, total_received: '', date_received: null, balance: '', product_id: null }]) }
   // Picking a product on a line fills in what people were copying from the inventory board.
@@ -336,11 +373,13 @@ export default function PurchasingRequestsPage() {
   const match = (r: any) => {
     if (!q) return true
     const s = q.toLowerCase()
-    return ['name', 'status', 'location', 'po_number', 'supplier', 'supplier_pn', 'person_requesting', 'customer_project', 'order_ref', 'batch_lot', 'received_by'].some(k => String(r[k] ?? '').toLowerCase().includes(s))
-      || itemsOf(r.id).some(i => [i.part_number, i.description].some(v => String(v ?? '').toLowerCase().includes(s)))
+    return ['name', 'custom_name', 'status', 'location', 'po_number', 'supplier', 'supplier_pn', 'person_requesting', 'customer_project', 'order_ref', 'batch_lot', 'received_by'].some(k => String(r[k] ?? '').toLowerCase().includes(s))
+      || soLabel(r).toLowerCase().includes(s)
+      || itemsOf(r.id).some(i => [i.part_number, i.description, i.name, i.sales_order_ref].some(v => String(v ?? '').toLowerCase().includes(s)))
   }
+  const KNOWN_GROUPS = new Set(GROUPS.map(g => g.key))
   const groupRows = (key: string) => rows
-    .filter(r => r.group_key === key && match(r))
+    .filter(r => (key === AUTO_GROUP.key ? (!!q.trim() && !KNOWN_GROUPS.has(r.group_key)) : r.group_key === key) && match(r))
     // Most recently received first; entries without a received date sink to the bottom.
     .sort((a, b) => {
       const da = a.date_received || '', db = b.date_received || ''
@@ -536,6 +575,7 @@ th{background:#eef5f0}
       date_ordered: poDate,
       position: i,
       product_id: r.it.productId || newProductIds[r.it.key] || null,
+      sales_order_ref: r.it.salesOrderRef.trim() || null,
     }))
     const { error: itemsErr } = await sb.from('purchasing_request_items').insert(lineRows)
     if (itemsErr) { setCreateError('Items: ' + supabaseError(itemsErr)); setSaving(false); return }
@@ -559,7 +599,7 @@ th{background:#eef5f0}
           <p className="text-gray-500 text-sm mt-0.5">{loading ? 'Loading…' : `${total} requests`}</p>
         </div>
         <div className="flex items-center gap-2 w-full sm:w-auto">
-          <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search item, PO#, supplier, person…" className="bg-white border border-[#E4E6EE] rounded-lg px-3 py-2 text-sm flex-1 sm:w-72 focus:outline-none focus:ring-2 focus:ring-[#3B6FE0]/40" />
+          <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search item, part #, sales order #, PO#, supplier…" className="bg-white border border-[#E4E6EE] rounded-lg px-3 py-2 text-sm flex-1 sm:w-72 focus:outline-none focus:ring-2 focus:ring-[#3B6FE0]/40" />
           <button onClick={openCreate} className="flex items-center gap-1.5 whitespace-nowrap bg-[#3B6FE0] hover:bg-[#2f5bc0] text-white text-sm font-semibold px-4 py-2 rounded-lg transition-colors shadow-sm">
             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M12 4v16m8-8H4" /></svg>
             New Request
@@ -568,8 +608,20 @@ th{background:#eef5f0}
       </div>
 
       <div className="mb-4 rounded-lg bg-[#10B981]/10 border border-[#10B981]/25 text-[12px] text-[#0f7a5a] px-3 py-2">🔗 Ultron — status is editable inline and on each record; notes &amp; comments sync two-way with the Sales / Walmart boards.</div>
-      <div className="space-y-4">
-        {GROUPS.map(group => {
+      <div className="mb-4 inline-flex rounded-lg border border-[#E4E6EE] overflow-hidden text-sm bg-white">
+        <button onClick={() => setView('board')} className={`px-4 py-2 ${view === 'board' ? 'bg-[#3B6FE0] text-white font-semibold' : 'text-gray-600'}`}>Requests board</button>
+        <button onClick={() => setView('bom')} className={`px-4 py-2 ${view === 'bom' ? 'bg-[#3B6FE0] text-white font-semibold' : 'text-gray-600'}`}>BOM Check</button>
+      </div>
+      {view === 'bom' && (
+        loading
+          ? <p className="text-sm text-gray-400 py-8 text-center">Loading…</p>
+          : <BomCheck rows={rows} items={items} soLabel={soLabel} onOpenRequest={(r) => setDetail(r)} />
+      )}
+      {view === 'board' && q.trim() && groupRows(AUTO_GROUP.key).length > 0 && (
+        <p className="mb-3 text-[12px] text-gray-500">The gray group at the bottom holds requests the ERP raised on its own from sales order shortages. They sit outside the board groups, so they only show while you search.</p>
+      )}
+      {view === 'board' && <div className="space-y-4">
+        {[...GROUPS, ...(q.trim() && groupRows(AUTO_GROUP.key).length ? [AUTO_GROUP] : [])].map(group => {
           const gr = groupRows(group.key)
           const isCol = collapsed[group.key]
           return (
@@ -587,6 +639,7 @@ th{background:#eef5f0}
                         <th className="text-left px-3 py-2 font-semibold w-[140px]">Location</th>
                         <th className="text-left px-3 py-2 font-semibold w-[200px]">Status</th>
                         <th className="text-left px-3 py-2 font-semibold w-[130px]">Requested By</th>
+                        <th className="text-left px-3 py-2 font-semibold w-[120px]">Sales Order #</th>
                         <th className="text-left px-3 py-2 font-semibold w-[110px]">PO #</th>
                         <th className="text-left px-3 py-2 font-semibold w-[140px]">Supplier</th>
                         <th className="text-left px-3 py-2 font-semibold w-[100px]">PO Date</th>
@@ -613,6 +666,15 @@ th{background:#eef5f0}
                               </select>
                             </td>
                             <td className="px-3 py-2.5 text-gray-600">{r.person_requesting || '—'}</td>
+                            <td className="px-3 py-2.5" onClick={e => e.stopPropagation()}>
+                              {(() => {
+                                const refs = soRefsOf(r)
+                                if (!refs.length) return <span className="text-gray-300">—</span>
+                                return <div className="flex flex-wrap gap-1">{refs.slice(0, 3).map(n => (
+                                  <a key={n} href={soHref(n)} title={`Open sales order ${n}`} className="font-mono text-[11px] font-semibold text-[#3B6FE0] hover:underline whitespace-nowrap">{n}</a>
+                                ))}{refs.length > 3 && <span className="text-[10px] text-gray-400">+{refs.length - 3}</span>}</div>
+                              })()}
+                            </td>
                             <td className="px-3 py-2.5 text-gray-600">{r.po_number || '—'}</td>
                             <td className="px-3 py-2.5 text-gray-600">{r.supplier || '—'}</td>
                             <td className="px-3 py-2.5 text-gray-600">{fmtDate(r.po_date) || '—'}</td>
@@ -630,14 +692,14 @@ th{background:#eef5f0}
                           </tr>
                         )
                       })}
-                      {gr.length === 0 && <tr><td colSpan={12} className="px-4 py-6 text-center text-gray-400 text-sm">No requests</td></tr>}
+                      {gr.length === 0 && <tr><td colSpan={13} className="px-4 py-6 text-center text-gray-400 text-sm">No requests</td></tr>}
                     </tbody>
                   </table>
               )}
             </div>
           )
         })}
-      </div>
+      </div>}
 
       {/* ── Create modal ─────────────────────────────────────── */}
       {showCreate && (
@@ -698,8 +760,9 @@ th{background:#eef5f0}
                           </label>
                         </div>
                       )}
-                      <div className="mt-3 max-w-[220px]">
+                      <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <TextField label="Qty Ordered" value={it.qty} onChange={v => updateItem(it.key, { qty: v })} />
+                        <TextField label="Sales Order # (this line)" value={it.salesOrderRef} onChange={v => updateItem(it.key, { salesOrderRef: v })} placeholder={form.order_ref.trim() || 'Same as the request'} hint="Fill in only when this line is for a different order than the request." />
                       </div>
                     </div>
                   ))}
@@ -802,6 +865,7 @@ th{background:#eef5f0}
                 <div>
                   <p className="text-[11px] uppercase tracking-wide text-gray-400 mb-1">Group</p>
                   <select value={editForm.group_key ?? ''} onChange={e => moveGroup(detail.id, e.target.value)} className="w-full text-sm border border-[#E4E6EE] rounded-lg px-2.5 py-1.5 bg-white cursor-pointer focus:outline-none focus:border-[#3B6FE0]">
+                    {!GROUPS.some(g => g.key === editForm.group_key) && <option value="">Not on a board group yet (raised automatically)</option>}
                     {GROUPS.map(g => <option key={g.key} value={g.key}>{g.title}</option>)}
                   </select>
                 </div>
@@ -897,7 +961,12 @@ th{background:#eef5f0}
                                 <input value={it.description ?? ''} onChange={e => updateDetailItem(idx, 'description', e.target.value)} placeholder="Product description" className={inpBig} />
                               </div>
                             </div>
-                            <div className="grid grid-cols-2 md:grid-cols-5 gap-2.5">
+                            <div className="grid grid-cols-2 md:grid-cols-6 gap-2.5">
+                              <div>
+                                <label className={lbl}>Sales Order #</label>
+                                <input value={it.sales_order_ref ?? ''} onChange={e => updateDetailItem(idx, 'sales_order_ref', e.target.value)}
+                                  placeholder={soLabel(editForm) || 'None'} title="Blank = same order as the request" className={inp + ' font-mono'} />
+                              </div>
                               <div>
                                 <label className={lbl}>Qty Ordered</label>
                                 <input value={it.qty_ordered ?? ''} onChange={e => updateDetailItem(idx, 'qty_ordered', e.target.value)} className={inp + ' text-right'} />
