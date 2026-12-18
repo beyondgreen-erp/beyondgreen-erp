@@ -2,12 +2,12 @@
 /**
  * GET /api/mail/signature-stamp  (Vercel cron, every minute, see vercel.json)
  * Works through mail_signature_jobs: each row names a mailbox and an unsent Outlook draft that needs the
- * mailbox's designed signature (see src/lib/mailSignature.ts). It only touches drafts already queued in that
+ * mailbox's designed signature, or (kind 'attach') a file from ERP storage to attach (see src/lib/mailSignature.ts). It only touches drafts already queued in that
  * table and never sends mail, so calling it by hand just runs the queue sooner.
  */
 import { NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
-import { stampDraft } from '@/lib/mailSignature'
+import { stampDraft, attachToDraft } from '@/lib/mailSignature'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -36,12 +36,14 @@ export async function GET() {
       .select('id')
     if (!claimed?.length) continue
     try {
-      const r = await stampDraft(admin, String(j.mailbox), String(j.draft_id))
+      const r = j.kind === 'attach'
+        ? await attachToDraft(admin, String(j.mailbox), String(j.draft_id), String(j.attach_storage_path || ''), String(j.attach_file_name || ''), String(j.attach_content_type || ''))
+        : await stampDraft(admin, String(j.mailbox), String(j.draft_id))
       await admin.from('mail_signature_jobs').update({ status: 'done', result: r.how, error: null, done_at: new Date().toISOString() }).eq('id', j.id)
       out.push({ id: j.id, status: 'done', how: r.how })
     } catch (e) {
       const msg = String((e as Error)?.message || e).slice(0, 400)
-      const giveUp = (j.tries || 0) + 1 >= MAX_TRIES || /not an unsent draft|No signature|Reconnect/i.test(msg)
+      const giveUp = (j.tries || 0) + 1 >= MAX_TRIES || /not an unsent draft|No signature|Reconnect|No file was named|over 3 MB/i.test(msg)
       await admin.from('mail_signature_jobs').update({ status: giveUp ? 'failed' : 'pending', error: msg }).eq('id', j.id)
       out.push({ id: j.id, status: giveUp ? 'failed' : 'retry', error: msg })
     }

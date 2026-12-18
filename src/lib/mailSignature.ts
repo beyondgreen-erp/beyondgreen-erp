@@ -65,3 +65,29 @@ export async function stampDraft(admin: any, mailbox: string, draftId: string): 
   }
   return { how: placed.how }
 }
+
+/**
+ * Attaches one file from ERP storage (bucket erp-files) to an unsent Outlook draft. The connector Claude drafts
+ * with can't add files, so Claude queues a mail_signature_jobs row with kind 'attach' and the file's storage path.
+ * Safety: drafts only, adds one file, never sends; skips if a file with the same name is already on the draft.
+ */
+export async function attachToDraft(admin: any, mailbox: string, draftId: string, storagePath: string, fileName: string, contentType: string): Promise<{ how: string }> {
+  if (!storagePath || !fileName) throw new Error('No file was named for this draft.')
+  const token = await getOutlookAccessTokenWithScope(mailbox, 'Mail.ReadWrite')
+  if (!token) throw new Error(`The ERP's Outlook connection for ${mailbox} can't edit drafts yet. Reconnect the mailbox once under Settings (it then asks for "read and write mail").`)
+  const id = encodeURIComponent(draftId)
+  const msg = await graph(token, `/me/messages/${id}?$select=isDraft`)
+  if (!msg?.isDraft) throw new Error('That message is not an unsent draft, so it was left alone.')
+  const have = await graph(token, `/me/messages/${id}/attachments?$select=name`)
+  if ((have?.value || []).some((a: any) => String(a?.name || '').toLowerCase() === fileName.toLowerCase())) return { how: 'already' }
+  const { data: blob, error } = await admin.storage.from('erp-files').download(storagePath)
+  if (error || !blob) throw new Error(`Could not read the file from ERP storage: ${error?.message || 'not found'}`)
+  const buf = Buffer.from(await blob.arrayBuffer())
+  // Graph takes files up to 3 MB in one request; bigger ones need an upload session.
+  if (buf.length > 3 * 1024 * 1024) throw new Error('The file is over 3 MB, which this attach step does not handle yet.')
+  await graph(token, `/me/messages/${id}/attachments`, {
+    method: 'POST',
+    body: JSON.stringify({ '@odata.type': '#microsoft.graph.fileAttachment', name: fileName, contentType: contentType || 'application/octet-stream', contentBytes: buf.toString('base64') }),
+  })
+  return { how: 'attached' }
+}
