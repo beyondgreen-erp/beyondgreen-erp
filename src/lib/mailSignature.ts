@@ -27,6 +27,11 @@ export function placeSignature(body: string, signature: string): { html: string;
   const html = String(body || '')
   if (html.includes(SIG_ID) && !MARKER_RE.test(html)) return { html, how: 'already' }
   if (MARKER_BLOCK_RE.test(html)) return { html: html.replace(MARKER_BLOCK_RE, signature), how: 'marker' }
+  // A draft that already carries the plain text version of the signature (the most the connector allows):
+  // swap that block for the designed one. Only the part above the quoted thread is searched, so a signature
+  // inside the quoted original is never touched.
+  const plain = replacePlainSignature(html, signature)
+  if (plain) return { html: plain, how: 'replaced-plain' }
   if (MARKER_RE.test(html)) return { html: html.replace(MARKER_RE, signature), how: 'marker' }
   // No marker: put it above the quoted original of a reply/forward, else at the end of the body.
   const quote = html.search(/<div\b[^>]*id=["']?(?:appendonsend|divRplyFwdMsg)\b|<hr\b[^>]*>\s*<div\b[^>]*id=["']?divRplyFwdMsg/i)
@@ -34,6 +39,30 @@ export function placeSignature(body: string, signature: string): { html: string;
   const end = html.search(/<\/body>/i)
   if (end >= 0) return { html: html.slice(0, end) + signature + html.slice(end), how: 'end' }
   return { html: html + signature, how: 'end' }
+}
+
+const QUOTE_RE = /<hr\b[^>]*>\s*<div\b[^>]*id=["']?divRplyFwdMsg|<div\b[^>]*id=["']?(?:appendonsend|divRplyFwdMsg)\b/i
+const PLAIN_START_RE = /beyondGREEN biotech(?:\s|&nbsp;|<\/?b>)*\|(?:\s|&nbsp;|<\/?b>)*beyondGREEN Professional/i
+const PLAIN_END = 'intended solely for the addressee.'
+
+/** Replaces the plain text signature block above the quoted thread, or returns null when there isn't one. */
+export function replacePlainSignature(html: string, signature: string): string | null {
+  const q = html.search(QUOTE_RE)
+  const head = q >= 0 ? html.slice(0, q) : html
+  const m = PLAIN_START_RE.exec(head)
+  if (!m) return null
+  const endText = head.indexOf(PLAIN_END, m.index)
+  if (endText < 0) return null
+  // Start at the opening tag of the paragraph (or div) holding the company line.
+  const before = head.slice(0, m.index)
+  const open = Math.max(before.lastIndexOf('<p'), before.lastIndexOf('<div'))
+  if (open < 0) return null
+  // End after the closing tag of the block holding the confidentiality line.
+  const after = head.slice(endText)
+  const close = after.search(/<\/(?:p|div)>/i)
+  if (close < 0) return null
+  const end = endText + close + after.slice(close).indexOf('>') + 1
+  return html.slice(0, open) + signature + html.slice(end)
 }
 
 async function graph(token: string, path: string, init: RequestInit = {}) {
