@@ -3,6 +3,8 @@
 // The customer opens a tokenised page on the proof host (no login) and approves or asks for changes.
 import { Resend } from 'resend'
 import { esc, fmtStamp } from '@/lib/packaging/approvalServer'
+import { sendTeamCopy } from '@/lib/portalServer'
+import { externalOf } from '@/lib/teamCopy'
 
 export { esc, fmtStamp }
 export const PROOF_HOST = (process.env.NEXT_PUBLIC_PROOF_ORIGIN || 'https://beyondgreen-proofs.vercel.app').replace(/\/$/, '')
@@ -57,7 +59,11 @@ export async function sendMail(opts: { to: string[]; cc?: string[]; subject: str
       from: 'beyondGREEN <erp@beyondgreenbiotech.com>', to, subject: opts.subject, html: opts.html,
       ...(opts.cc?.length ? { cc: opts.cc } : {}), ...(opts.replyTo ? { replyTo: opts.replyTo } : {}),
     })
-    return !r?.error
+    const ok = !r?.error
+    // Customer-facing proof emails get a separate internal copy (approval link removed).
+    const outside = externalOf(to, opts.cc)
+    if (ok && outside.length) await sendTeamCopy(outside, opts.subject, opts.html, { shell: false, source: 'Customer proof' }).catch(() => false)
+    return ok
   } catch (e) { console.error('customer proof email failed', e); return false }
 }
 

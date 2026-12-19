@@ -6,6 +6,8 @@
  * ERP and no login, so the customer sees only what was pulled from them and what was pushed back.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { sendTeamCopy } from '@/lib/portalServer'
+import { externalOf } from '@/lib/teamCopy'
 import { odooWritesOn, type OdooTarget } from '@/lib/odoo'
 import { pullOdooOrders, pushShipment } from '@/lib/odooOrders'
 import { reportEmail } from '@/lib/odooReportEmail'
@@ -59,6 +61,9 @@ export async function sendReport(sb: SupabaseClient, run: any, to: string[], cc:
   })
   const ok = r.ok
   const error = ok ? undefined : (await r.text()).slice(0, 300)
+  // The report goes to the customer, so the team gets a separate internal copy.
+  const outside = externalOf(to, cc)
+  if (ok && !opts.preview && outside.length) await sendTeamCopy(outside, subject, html, { shell: false, source: 'Odoo order report' }).catch(() => false)
   // A test does not count as the day's report, so emailed_at stays empty and the daily email still goes out.
   if (opts.test) await sb.from('odoo_sync_runs').update({ email_status: ok ? 'test sent' : 'test failed: ' + error, email_to: to.join(', '), email_cc: cc.join(', ') }).eq('id', run.id)
   else if (!opts.preview) {
