@@ -102,7 +102,7 @@ async function sendClientEmail(to: string, subject: string, inner: string): Prom
       headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ from: `beyondGREEN <${FROM_EMAIL}>`, to: [to], reply_to: [CLIENT_REPLY_TO], subject, html: shell(inner) }),
     })
-    if (res.ok) await sendTeamCopy(to, subject, inner)
+    if (res.ok) await sendTeamCopy(to, subject, inner, { source: 'Client portal update' })
     return res.ok
   } catch { return false }
 }

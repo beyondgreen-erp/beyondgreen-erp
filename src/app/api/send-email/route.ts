@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { timingSafeEqual } from 'crypto'
 import { createSupabaseServerClient } from '@/lib/supabase'
 import { createSupabaseAdminClient } from '@/lib/supabaseAdmin'
-import { shell, sendTeamCopy } from '@/lib/portalServer'
+import { shell, sendTeamCopy, esc } from '@/lib/portalServer'
+import { externalOf } from '@/lib/teamCopy'
 
 export const dynamic = 'force-dynamic'
 
@@ -92,8 +93,11 @@ from: `${brand ? 'beyondGREEN' : FROM_NAME} <${FROM_EMAIL}>`,
     })
     const data = await res.json()
     if (!res.ok) return NextResponse.json({ error: data.message || 'Failed to send email' }, { status: res.status })
-    // internal_copy: the team gets its own copy with an 'internal, do not respond' banner (never a BCC on the customer's email).
-    if (internal_copy && (html || text)) await sendTeamCopy(list(to), String(subject), String(html || `<pre>${String(text)}</pre>`), { shell: !!brand, attachments: Array.isArray(attachments) ? attachments : undefined })
+    // Any email that reaches someone outside the company gets a separate internal copy for the team,
+    // with an 'internal, do not respond' banner (never a CC/BCC on the customer's email).
+    // internal_copy: false turns it off for one send; true still works as before.
+    const outside = externalOf(list(to), list(cc), list(bcc))
+    if (internal_copy !== false && outside.length && (html || text)) await sendTeamCopy(outside, String(subject), String(html || `<pre>${esc(String(text))}</pre>`), { shell: !!brand, attachments: Array.isArray(attachments) ? attachments : undefined, source: 'ERP email' }).catch(() => false)
     return NextResponse.json({ success: true, id: data.id, via: auth.via })
   } catch (err) {
     console.error('[send-email]', err)
